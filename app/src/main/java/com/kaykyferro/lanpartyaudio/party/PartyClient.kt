@@ -73,7 +73,10 @@ class PartyClient(
                         .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
                         .build()
                 )
-                .setBufferSizeInBytes(minimum * 4)
+                // Pedimos a rota de baixa latência. O Android pode ignorar o pedido
+                // se o hardware/rota atual não oferecer suporte.
+                .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
+                .setBufferSizeInBytes(maxOf(minimum * 2, PCM_CHUNK_BYTES * 3))
                 .setTransferMode(AudioTrack.MODE_STREAM)
                 .build()
 
@@ -84,6 +87,11 @@ class PartyClient(
             check(player.state == AudioTrack.STATE_INITIALIZED) {
                 "O Android não conseguiu inicializar a saída de áudio."
             }
+
+            // Mantém o buffer efetivo próximo do mínimo seguro, em vez de
+            // deixar o buffer de capacidade inteiro acumular áudio.
+            val minimumFrames = minimum / BYTES_PER_PCM_FRAME
+            player.setBufferSizeInFrames(maxOf(minimumFrames, FRAMES_PER_CHUNK * 3))
 
             track = player
             player.play()
@@ -153,5 +161,8 @@ class PartyClient(
     companion object {
         private const val CONNECT_TIMEOUT_MS = 6_000
         private const val HANDSHAKE_TIMEOUT_MS = 8_000
+        private const val BYTES_PER_PCM_FRAME = 4 // PCM16 estéreo
+        private const val FRAMES_PER_CHUNK = PartyProtocol.SAMPLE_RATE / 100 // 10 ms
+        private const val PCM_CHUNK_BYTES = FRAMES_PER_CHUNK * BYTES_PER_PCM_FRAME
     }
 }
