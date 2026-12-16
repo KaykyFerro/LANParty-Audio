@@ -91,7 +91,8 @@ O protocolo é sem autenticação e sem criptografia. Qualquer dispositivo capaz
 - Sem relógio compartilhado, timestamps de reprodução ou correção de drift.
 - Sem reconexão automática após perda da conexão.
 - Sem comandos remotos de play/pause/seek; o controle implementado agora é o volume individual e a remoção do participante.
-- A fila de cada participante da captura ao vivo é limitada; clientes congestionados são removidos.
+- A captura ao vivo empacota PCM em blocos de aproximadamente 10 ms. Cada participante mantém uma fila curta (até oito blocos de áudio); em congestionamento, o bloco mais antigo é descartado para priorizar áudio recente, em vez de acumular atraso.
+- O receptor solicita `AudioTrack.PERFORMANCE_MODE_LOW_LATENCY` e reduz o buffer efetivo para o mínimo seguro estimado. O modo é apenas uma solicitação ao Android e pode ser ignorado pelo hardware/rota; buffers menores também podem causar cortes se o Wi-Fi oscilar.
 - O caminho de arquivo ainda não normaliza todas as possíveis taxas de amostragem e layouts de canal para o formato PCM declarado.
 - A captura ao vivo usa AudioPlaybackCaptureConfiguration com usages MEDIA, GAME e UNKNOWN. Não seleciona fonte de microfone. O Android exige RECORD_AUDIO como permissão de acesso à API, e o player de origem precisa permitir captura; usos incompatíveis e conteúdo protegido podem resultar em silêncio.
 - O loop de captura calcula RMS do PCM e atualiza o estado da Party para indicar se o sinal de playback interno foi detectado.
