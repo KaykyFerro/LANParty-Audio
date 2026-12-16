@@ -1,7 +1,13 @@
 package com.kaykyferro.lanpartyaudio
 
+import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.media.projection.MediaProjectionManager
+import android.os.Build
 import android.os.Bundle
 import android.view.Gravity
 import android.view.ViewGroup
@@ -12,6 +18,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
+import com.kaykyferro.lanpartyaudio.audio.AudioPlaybackService
 import com.kaykyferro.lanpartyaudio.party.PartyClient
 import com.kaykyferro.lanpartyaudio.party.PartyHost
 import java.net.Inet4Address
@@ -19,12 +26,24 @@ import java.net.NetworkInterface
 
 class MainActivity : ComponentActivity() {
     private lateinit var status: TextView
+    private lateinit var ipText: TextView
     private lateinit var addressInput: EditText
     private var host: PartyHost? = null
     private var client: PartyClient? = null
 
     private val audioPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
-        uri?.let(::startHosting)
+        uri?.let(::startHostingFile)
+    }
+
+    private val capturePermission = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val data = result.data
+        if (result.resultCode == Activity.RESULT_OK && data != null) {
+            startLiveParty(result.resultCode, data)
+        } else {
+            status.text = "Captura cancelada. Autorize a captura de áudio para iniciar a Party."
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -34,7 +53,7 @@ class MainActivity : ComponentActivity() {
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(32, 28, 32, 32)
+            setPadding(28, 24, 28, 28)
             setBackgroundColor(0xFF101116.toInt())
         }
 
@@ -49,7 +68,7 @@ class MainActivity : ComponentActivity() {
             0
         ).apply {
             weight = 1f
-            bottomMargin = 12
+            bottomMargin = 8
         })
 
         root.addView(TextView(this).apply {
@@ -59,17 +78,35 @@ class MainActivity : ComponentActivity() {
             gravity = Gravity.CENTER
         })
 
+        ipText = TextView(this).apply {
+            textSize = 16f
+            setTextColor(0xFFDEB7FF.toInt())
+            gravity = Gravity.CENTER
+            setPadding(0, 16, 0, 4)
+        }
+        root.addView(ipText)
+
+        root.addView(Button(this).apply {
+            text = "COPIAR MEU IP"
+            setOnClickListener { copyIp() }
+        }, matchWrap())
+
         status = TextView(this).apply {
-            text = "Crie uma Party ou entre em uma sala na mesma rede Wi-Fi."
+            text = "Crie uma Party para transmitir o áudio deste aparelho pela rede Wi-Fi."
             textSize = 14f
             setTextColor(0xFFB7BBC7.toInt())
             gravity = Gravity.CENTER
-            setPadding(0, 18, 0, 18)
+            setPadding(0, 14, 0, 14)
         }
         root.addView(status)
 
         root.addView(Button(this).apply {
-            text = "CRIAR PARTY"
+            text = "CRIAR PARTY • TRANSMITIR MEU ÁUDIO"
+            setOnClickListener { requestLiveCapture() }
+        }, matchWrap())
+
+        root.addView(Button(this).apply {
+            text = "TRANSMITIR ARQUIVO LOCAL"
             setOnClickListener { audioPicker.launch(arrayOf("audio/*")) }
         }, matchWrap())
 
@@ -87,28 +124,61 @@ class MainActivity : ComponentActivity() {
         }, matchWrap())
 
         setContentView(root)
+        refreshIp()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (::ipText.isInitialized) refreshIp()
     }
 
     private fun matchWrap() = LinearLayout.LayoutParams(
         ViewGroup.LayoutParams.MATCH_PARENT,
         ViewGroup.LayoutParams.WRAP_CONTENT
-    ).apply { topMargin = 10 }
+    ).apply { topMargin = 8 }
 
-    private fun startHosting(uri: Uri) {
+    private fun requestLiveCapture() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            status.text = "Captura de áudio de outros apps exige Android 10 ou superior. Use transmitir arquivo local."
+            return
+        }
+        val manager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+        status.text = "Aguardando autorização do Android para capturar o áudio..."
+        capturePermission.launch(manager.createScreenCaptureIntent())
+    }
+
+    private fun startLiveParty(resultCode: Int, data: Intent) {
+        try {
+            val serviceIntent = Intent(this, AudioPlaybackService::class.java).apply {
+                action = AudioPlaybackService.ACTION_START_CAPTURE
+                putExtra(AudioPlaybackService.EXTRA_RESULT_CODE, resultCode)
+                putExtra(AudioPlaybackService.EXTRA_PROJECTION_DATA, data)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                startForegroundService(serviceIntent)
+            } else {
+                startService(serviceIntent)
+            }
+            status.text = "Party iniciada. Reproduza áudio em um app compatível para transmitir. IP: ${localIpv4() ?: "indisponível"}"
+        } catch (e: Exception) {
+            status.text = "Não foi possível iniciar a transmissão: ${e.message}"
+        }
+    }
+
+    private fun startHostingFile(uri: Uri) {
         try {
             contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
         } catch (_: SecurityException) {
             // O provedor pode oferecer apenas acesso temporário.
         }
-        status.text = "Iniciando Party..."
+        status.text = "Iniciando transmissão do arquivo..."
         Thread {
             try {
                 val server = PartyHost(this, uri)
                 server.start()
                 host = server
-                val ip = localIpv4() ?: "IP não identificado"
                 runOnUiThread {
-                    status.text = "Party ativa\nEndereço: $ip\nPorta: ${PartyHost.PORT}\nAguardando participantes."
+                    status.text = "Arquivo transmitido pela Party. Informe o IP acima aos receptores. Porta: ${PartyHost.PORT}"
                 }
             } catch (e: Exception) {
                 runOnUiThread { status.text = "Erro ao criar Party: ${e.message}" }
@@ -134,12 +204,36 @@ class MainActivity : ComponentActivity() {
         }.start()
     }
 
+    private fun refreshIp() {
+        val ip = localIpv4()
+        ipText.text = if (ip != null) "IP DESTA REDE WI-FI\n$ip:${PartyHost.PORT}"
+            else "IP DESTA REDE WI-FI\nConecte-se ao Wi-Fi"
+    }
+
+    private fun copyIp() {
+        val ip = localIpv4()
+        if (ip == null) {
+            status.text = "Nenhum IP local encontrado. Conecte-se à rede Wi-Fi."
+            return
+        }
+        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText("IP LanParty", "$ip:${PartyHost.PORT}"))
+        status.text = "Endereço $ip:${PartyHost.PORT} copiado."
+    }
+
     private fun localIpv4(): String? = try {
-        NetworkInterface.getNetworkInterfaces().toList()
-            .flatMap { it.inetAddresses.toList() }
+        val interfaces = NetworkInterface.getNetworkInterfaces().toList()
+            .filter { it.isUp && !it.isLoopback && (it.name.startsWith("wlan", true) || it.name.startsWith("wifi", true) || it.name.startsWith("ap", true)) }
+        interfaces.flatMap { it.inetAddresses.toList() }
             .filterIsInstance<Inet4Address>()
             .firstOrNull { !it.isLoopbackAddress && it.isSiteLocalAddress }
             ?.hostAddress
+            ?: NetworkInterface.getNetworkInterfaces().toList()
+                .filter { it.isUp && !it.isLoopback && !it.name.startsWith("tun", true) && !it.name.startsWith("rmnet", true) }
+                .flatMap { it.inetAddresses.toList() }
+                .filterIsInstance<Inet4Address>()
+                .firstOrNull { it.isSiteLocalAddress && !it.isLoopbackAddress }
+                ?.hostAddress
     } catch (_: Exception) { null }
 
     override fun onDestroy() {
