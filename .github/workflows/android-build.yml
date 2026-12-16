@@ -59,3 +59,49 @@ jobs:
           path: app/build/test-results/testDebugUnitTest/*.xml
           if-no-files-found: ignore
           retention-days: 14
+
+  publish-release:
+    name: Publish GitHub prerelease with APK
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download built APK
+        uses: actions/download-artifact@v4
+        with:
+          name: LanParty-debug
+          path: release-assets
+
+      - name: Read app version
+        id: version
+        shell: bash
+        run: |
+          VERSION_NAME="$(sed -nE 's/^[[:space:]]*versionName[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' app/build.gradle.kts | head -n 1)"
+          if [ -z "$VERSION_NAME" ]; then
+            echo "Não foi possível localizar versionName em app/build.gradle.kts" >&2
+            exit 1
+          fi
+          echo "tag=v$VERSION_NAME" >> "$GITHUB_OUTPUT"
+
+      - name: Create or update GitHub prerelease
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.version.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          name: LanParty ${{ steps.version.outputs.tag }}
+          body: |
+            APK de depuração gerado automaticamente pelo GitHub Actions.
+
+            - Build: ${{ github.sha }}
+            - Testes unitários e compilação executados no workflow Android APK.
+            - Esta é uma versão prévia/experimental, não uma build de produção assinada.
+          files: release-assets/*.apk
+          fail_on_unmatched_files: true
+          prerelease: true
+          make_latest: false
