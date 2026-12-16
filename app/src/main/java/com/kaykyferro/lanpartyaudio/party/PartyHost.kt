@@ -22,11 +22,13 @@ class PartyHost(private val context: Context, private val source: Uri) : AutoClo
     private val running = AtomicBoolean(false)
     private val clients = CopyOnWriteArrayList<Socket>()
     private var server: ServerSocket? = null
+    private var advertiser: PartyAdvertiser? = null
 
     fun start() {
         check(running.compareAndSet(false, true)) { "Party já iniciada" }
         val listener = ServerSocket(PORT)
         server = listener
+        advertiser = PartyAdvertiser(context, "LanParty", PORT).also { it.start() }
         Thread({
             while (running.get()) {
                 try {
@@ -118,6 +120,8 @@ class PartyHost(private val context: Context, private val source: Uri) : AutoClo
 
     override fun close() {
         if (!running.getAndSet(false)) return
+        try { advertiser?.close() } catch (_: Exception) {}
+        advertiser = null
         try { server?.close() } catch (_: Exception) {}
         clients.forEach { try { it.close() } catch (_: Exception) {} }
         clients.clear()

@@ -58,7 +58,7 @@ class AudioPlaybackService : Service() {
                 }
             }, Handler(mainLooper))
 
-            val host = LivePartyHost(mediaProjection)
+            val host = LivePartyHost(this, mediaProjection)
             host.start()
             liveHost = host
             updateNotification("Transmitindo áudio permitido na LAN • porta 39741")

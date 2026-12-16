@@ -2,27 +2,21 @@
 
 Aplicativo Android experimental para reproduzir áudio de um aparelho em outros celulares/tablets da mesma rede local.
 
-## Transmitir o áudio que está tocando no aparelho
-1. Conecte todos os aparelhos à mesma rede Wi-Fi.
-2. Abra o LanParty. O IP e a porta TCP **39741** aparecem na tela principal.
-3. Toque em **CRIAR PARTY • TRANSMITIR MEU ÁUDIO**.
-4. Confirme a captura no diálogo de autorização do Android.
-5. Comece a reproduzir música em outro aplicativo que permita captura.
-6. Nos receptores, informe o IP do anfitrião e toque em **ENTRAR NA PARTY**.
+## Encontrar uma Party na rede
+1. Todos os aparelhos devem estar conectados à mesma rede Wi-Fi/LAN.
+2. No anfitrião, inicie **Criar Party** ou **Transmitir arquivo local**.
+3. Nos outros aparelhos, toque em **ENCONTRAR PARTY NA REDE**.
+4. Escolha uma Party encontrada e toque em **ENTRAR**. A entrada manual por IP continua disponível.
 
-O botão **COPIAR MEU IP** copia o endereço IP e a porta para compartilhar com os participantes.
+A descoberta usa anúncios UDP broadcast na porta 39742. O áudio é transmitido por TCP na porta 39741. Não há servidor externo nem necessidade de internet.
 
-## Transmitir um arquivo local
-O botão **TRANSMITIR ARQUIVO LOCAL** abre o seletor de arquivos e mantém o modo de transmissão de arquivos como alternativa separada.
+Se nenhuma Party aparecer, verifique se os dispositivos estão na mesma sub-rede e se o roteador permite broadcast/comunicação entre clientes. Redes de convidados e opções como AP/client isolation podem bloquear a descoberta. Nesse caso, use o IP exibido pelo anfitrião.
 
-## Requisitos e limitações da captura ao vivo
-- Captura de reprodução de outros apps exige Android 10 (API 29) ou superior.
-- O Android sempre exibe um pedido de autorização de captura. O app não tenta contornar essa permissão.
-- O aplicativo de origem precisa permitir captura de reprodução. Apps que bloqueiam captura, chamadas privadas ou conteúdo protegido/DRM podem não transmitir.
-- O áudio capturado é enviado como PCM estéreo 48 kHz/16-bit pela porta TCP 39741.
-- Todos os aparelhos precisam estar na mesma LAN; redes de convidados ou roteadores com isolamento de clientes podem bloquear a conexão.
-- Perda de Wi-Fi, economia agressiva de bateria, encerramento forçado ou desligamento ainda podem interromper uma sessão.
-- Esta versão não captura vídeo nem transmite tela.
+## Transmitir áudio do aparelho
+A captura de áudio de outros aplicativos exige Android 10 (API 29) ou superior, permissão RECORD_AUDIO e confirmação no diálogo de captura do Android. O aplicativo de origem precisa permitir captura; DRM ou políticas de bloqueio impedem a retransmissão.
+
+## Transmitir arquivo local
+Use **TRANSMITIR ARQUIVO LOCAL** para selecionar um arquivo de áudio no anfitrião.
 
 ## Compilar
 Requer Android SDK API 35, JDK 17 e Gradle 8.9:
@@ -30,5 +24,3 @@ Requer Android SDK API 35, JDK 17 e Gradle 8.9:
 gradle assembleDebug
 ```
 APK: `app/build/outputs/apk/debug/app-debug.apk`.
-
-O GitHub Actions compila o APK de debug em cada push e publica o arquivo como artefato da execução.

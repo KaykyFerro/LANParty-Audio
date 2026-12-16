@@ -2,11 +2,11 @@ package com.kaykyferro.lanpartyaudio
 
 import android.Manifest
 import android.app.Activity
-import android.content.pm.PackageManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.media.projection.MediaProjectionManager
 import android.os.Build
@@ -21,6 +21,8 @@ import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import com.kaykyferro.lanpartyaudio.audio.AudioPlaybackService
+import com.kaykyferro.lanpartyaudio.party.DiscoveredParty
+import com.kaykyferro.lanpartyaudio.party.PartyBrowser
 import com.kaykyferro.lanpartyaudio.party.PartyClient
 import com.kaykyferro.lanpartyaudio.party.PartyHost
 import java.net.Inet4Address
@@ -30,8 +32,10 @@ class MainActivity : ComponentActivity() {
     private lateinit var status: TextView
     private lateinit var ipText: TextView
     private lateinit var addressInput: EditText
+    private lateinit var partyResults: LinearLayout
     private var host: PartyHost? = null
     private var client: PartyClient? = null
+    private var isSearching = false
 
     private val audioPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         uri?.let(::startHostingFile)
@@ -104,11 +108,11 @@ class MainActivity : ComponentActivity() {
         }, matchWrap())
 
         status = TextView(this).apply {
-            text = "Crie uma Party para transmitir o áudio deste aparelho pela rede Wi-Fi."
+            text = "Crie uma Party ou procure salas disponíveis na mesma rede Wi-Fi."
             textSize = 14f
             setTextColor(0xFFB7BBC7.toInt())
             gravity = Gravity.CENTER
-            setPadding(0, 14, 0, 14)
+            setPadding(0, 12, 0, 12)
         }
         root.addView(status)
 
@@ -122,6 +126,17 @@ class MainActivity : ComponentActivity() {
             setOnClickListener { audioPicker.launch(arrayOf("audio/*")) }
         }, matchWrap())
 
+        root.addView(Button(this).apply {
+            text = "ENCONTRAR PARTY NA REDE"
+            setOnClickListener { findParties() }
+        }, matchWrap())
+
+        partyResults = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, 4, 0, 4)
+        }
+        root.addView(partyResults, matchWrap())
+
         addressInput = EditText(this).apply {
             hint = "IP do anfitrião (ex.: 192.168.1.10)"
             setSingleLine(true)
@@ -131,7 +146,7 @@ class MainActivity : ComponentActivity() {
         root.addView(addressInput, matchWrap())
 
         root.addView(Button(this).apply {
-            text = "ENTRAR NA PARTY"
+            text = "ENTRAR PELO IP"
             setOnClickListener { joinParty() }
         }, matchWrap())
 
@@ -147,7 +162,7 @@ class MainActivity : ComponentActivity() {
     private fun matchWrap() = LinearLayout.LayoutParams(
         ViewGroup.LayoutParams.MATCH_PARENT,
         ViewGroup.LayoutParams.WRAP_CONTENT
-    ).apply { topMargin = 8 }
+    ).apply { topMargin = 6 }
 
     private fun requestLiveCapture() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
@@ -180,7 +195,7 @@ class MainActivity : ComponentActivity() {
             } else {
                 startService(serviceIntent)
             }
-            status.text = "Party iniciada. Reproduza áudio em um app compatível para transmitir. IP: ${localIpv4() ?: "indisponível"}"
+            status.text = "Party iniciada. Reproduza áudio em um app compatível. IP: ${localIpv4() ?: "indisponível"}"
         } catch (e: Exception) {
             status.text = "Não foi possível iniciar a transmissão: ${e.message}"
         }
@@ -199,7 +214,7 @@ class MainActivity : ComponentActivity() {
                 server.start()
                 host = server
                 runOnUiThread {
-                    status.text = "Arquivo transmitido pela Party. Informe o IP acima aos receptores. Porta: ${PartyHost.PORT}"
+                    status.text = "Party de arquivo ativa. Os outros aparelhos já podem encontrá-la na rede."
                 }
             } catch (e: Exception) {
                 runOnUiThread { status.text = "Erro ao criar Party: ${e.message}" }
@@ -207,10 +222,61 @@ class MainActivity : ComponentActivity() {
         }.start()
     }
 
+    private fun findParties() {
+        if (isSearching) return
+        isSearching = true
+        partyResults.removeAllViews()
+        status.text = "Procurando Parties na rede local por até 5 segundos..."
+        Thread {
+            val parties = try {
+                PartyBrowser.find(this, 5_000L)
+            } catch (e: Exception) {
+                runOnUiThread { status.text = "Falha na busca de Parties: ${e.message}" }
+                emptyList()
+            }
+            runOnUiThread {
+                isSearching = false
+                partyResults.removeAllViews()
+                if (parties.isEmpty()) {
+                    status.text = "Nenhuma Party encontrada. Confira se estão no mesmo Wi-Fi e sem isolamento de clientes."
+                    return@runOnUiThread
+                }
+                status.text = "${parties.size} Party(s) encontrada(s) na rede."
+                parties.forEach { addPartyResult(it) }
+            }
+        }.start()
+    }
+
+    private fun addPartyResult(party: DiscoveredParty) {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(10, 8, 4, 8)
+            setBackgroundColor(0xFF1B1B25.toInt())
+        }
+        val details = TextView(this).apply {
+            text = "${party.name}\n${party.address}:${party.port}"
+            textSize = 14f
+            setTextColor(0xFFFFFFFF.toInt())
+            setPadding(4, 0, 8, 0)
+        }
+        row.addView(details, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        row.addView(Button(this).apply {
+            text = "ENTRAR"
+            setOnClickListener {
+                addressInput.setText("${party.address}:${party.port}")
+                joinParty()
+            }
+        })
+        partyResults.addView(row, matchWrap())
+    }
+
+    private fun startHostingFilePlaceholder() = Unit
+
     private fun joinParty() {
         val enteredAddress = addressInput.text.toString().trim()
         if (enteredAddress.isBlank()) {
-            status.text = "Informe o IP do anfitrião."
+            status.text = "Escolha uma Party encontrada ou informe o IP do anfitrião."
             return
         }
 

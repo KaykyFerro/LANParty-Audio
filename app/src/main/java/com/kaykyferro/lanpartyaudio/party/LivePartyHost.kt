@@ -1,5 +1,6 @@
 package com.kaykyferro.lanpartyaudio.party
 
+import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioPlaybackCaptureConfiguration
@@ -20,13 +21,14 @@ import java.util.concurrent.atomic.AtomicBoolean
  * um único fluxo PCM para todos os receptores da Party pela LAN.
  */
 @RequiresApi(Build.VERSION_CODES.Q)
-class LivePartyHost(private val projection: MediaProjection) : AutoCloseable {
+class LivePartyHost(private val context: Context, private val projection: MediaProjection) : AutoCloseable {
     companion object { const val PORT = 39741 }
 
     private val running = AtomicBoolean(false)
     private val peers = CopyOnWriteArrayList<Peer>()
     private var server: ServerSocket? = null
     private var recorder: AudioRecord? = null
+    private var advertiser: PartyAdvertiser? = null
 
     fun start() {
         check(running.compareAndSet(false, true)) { "Party já está ativa" }
@@ -65,6 +67,7 @@ class LivePartyHost(private val projection: MediaProjection) : AutoCloseable {
             }
             recorder = audioRecord
             audioRecord.startRecording()
+            advertiser = PartyAdvertiser(context, "LanParty", PORT).also { it.start() }
 
             Thread({
                 while (running.get()) {
@@ -111,6 +114,8 @@ class LivePartyHost(private val projection: MediaProjection) : AutoCloseable {
 
     override fun close() {
         if (!running.getAndSet(false)) return
+        try { advertiser?.close() } catch (_: Exception) {}
+        advertiser = null
         try { server?.close() } catch (_: Exception) {}
         try { recorder?.stop() } catch (_: Exception) {}
         try { recorder?.release() } catch (_: Exception) {}
