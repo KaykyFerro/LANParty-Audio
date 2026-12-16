@@ -227,22 +227,29 @@ class MainActivity : ComponentActivity() {
         isSearching = true
         partyResults.removeAllViews()
         status.text = "Procurando Parties na rede local por até 5 segundos..."
+
         Thread {
-            val parties = try {
+            val result = runCatching {
                 PartyBrowser.find(this, 5_000L)
-            } catch (e: Exception) {
-                runOnUiThread { status.text = "Falha na busca de Parties: ${e.message}" }
-                emptyList()
             }
+
             runOnUiThread {
                 isSearching = false
                 partyResults.removeAllViews()
-                if (parties.isEmpty()) {
-                    status.text = "Nenhuma Party encontrada. Confira se estão no mesmo Wi-Fi e sem isolamento de clientes."
-                    return@runOnUiThread
-                }
-                status.text = "${parties.size} Party(s) encontrada(s) na rede."
-                parties.forEach { addPartyResult(it) }
+
+                result.fold(
+                    onSuccess = { parties ->
+                        if (parties.isEmpty()) {
+                            status.text = "Nenhuma Party encontrada. Confira o Wi-Fi e o isolamento de clientes do roteador."
+                        } else {
+                            status.text = "${parties.size} Party(s) encontrada(s) na rede."
+                            parties.forEach { addPartyResult(it) }
+                        }
+                    },
+                    onFailure = { error ->
+                        status.text = "Falha na busca de Parties: ${error.message ?: "erro desconhecido"}"
+                    }
+                )
             }
         }.start()
     }
@@ -270,8 +277,6 @@ class MainActivity : ComponentActivity() {
         })
         partyResults.addView(row, matchWrap())
     }
-
-    private fun startHostingFilePlaceholder() = Unit
 
     private fun joinParty() {
         val enteredAddress = addressInput.text.toString().trim()
