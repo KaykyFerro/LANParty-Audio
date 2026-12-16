@@ -13,13 +13,10 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Servidor de áudio inicial. O anfitrião mantém o controle de transporte.
- * Cada receptor recebe um fluxo independente; a LAN local evita serviços externos.
+ * Host LAN inicial. Cada receptor recebe um decoder independente nesta versão
+ * de protótipo. O controle de transporte remoto não é exposto aos clientes.
  */
-class PartyHost(
-    private val context: Context,
-    private val source: Uri
-) : AutoCloseable {
+class PartyHost(private val context: Context, private val source: Uri) : AutoCloseable {
     companion object { const val PORT = 39741 }
 
     private val running = AtomicBoolean(false)
@@ -28,61 +25,60 @@ class PartyHost(
 
     fun start() {
         check(running.compareAndSet(false, true)) { "Party já iniciada" }
-        val socketServer = ServerSocket(PORT)
-        server = socketServer
+        val listener = ServerSocket(PORT)
+        server = listener
         Thread({
             while (running.get()) {
                 try {
-                    val socket = socketServer.accept()
+                    val socket = listener.accept()
                     socket.tcpNoDelay = true
-                    clients += socket
-                    Thread({ streamTo(socket) }, "LPA-client").start()
-                } catch (_: Exception) {
+                    socket.keepAlive = true
+                    clients.add(socket)
+                    Thread({ streamTo(socket) }, "LPA-receiver").start()
+                } catch (e: Exception) {
                     if (running.get()) close()
                 }
             }
-        }, "LPA-server").start()
+        }, "LPA-listener").start()
     }
 
     private fun streamTo(socket: Socket) {
         try {
             val out = DataOutputStream(BufferedOutputStream(socket.getOutputStream(), 64 * 1024))
             PartyProtocol.writeHeader(out)
-            streamPcm(out)
+            streamPcm(out, socket)
         } catch (_: Exception) {
-            // Cliente desconectou; remove sem derrubar os demais.
+            // A perda de um receptor não derruba a Party nem os demais.
         } finally {
             clients.remove(socket)
             try { socket.close() } catch (_: Exception) {}
         }
     }
 
-    /**
-     * Decode via MediaExtractor/MediaCodec para PCM. O loop é executado por cliente
-     * nesta base simples; uma versão otimizada usará um decoder compartilhado.
-     */
-    private fun streamPcm(out: DataOutputStream) {
+    private fun streamPcm(out: DataOutputStream, socket: Socket) {
         val extractor = MediaExtractor()
-        extractor.setDataSource(context, source, null)
-        val track = (0 until extractor.trackCount).firstOrNull {
-            extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true
-        } ?: error("Arquivo sem faixa de áudio")
-        extractor.selectTrack(track)
-        val inputFormat = extractor.getTrackFormat(track)
-        val mime = inputFormat.getString(MediaFormat.KEY_MIME) ?: error("Codec desconhecido")
-        val codec = MediaCodec.createDecoderByType(mime)
-        codec.configure(inputFormat, null, null, 0)
-        codec.start()
-
-        val info = MediaCodec.BufferInfo()
-        val chunk = ByteArray(PartyProtocol.MAX_CHUNK)
-        var inputDone = false
+        var codec: MediaCodec? = null
         try {
-            while (running.get() && !socketClosed(out)) {
+            extractor.setDataSource(context, source, null)
+            val trackIndex = (0 until extractor.trackCount).firstOrNull { index ->
+                extractor.getTrackFormat(index).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true
+            } ?: error("Arquivo sem faixa de áudio")
+            extractor.selectTrack(trackIndex)
+            val format = extractor.getTrackFormat(trackIndex)
+            val mime = format.getString(MediaFormat.KEY_MIME) ?: error("Codec desconhecido")
+            codec = MediaCodec.createDecoderByType(mime)
+            codec.configure(format, null, null, 0)
+            codec.start()
+
+            val info = MediaCodec.BufferInfo()
+            val chunk = ByteArray(PartyProtocol.MAX_CHUNK)
+            var inputDone = false
+            while (running.get() && !socket.isClosed) {
                 if (!inputDone) {
                     val inputIndex = codec.dequeueInputBuffer(10_000)
                     if (inputIndex >= 0) {
-                        val input = codec.getInputBuffer(inputIndex)!!
+                        val input = codec.getInputBuffer(inputIndex) ?: error("Buffer de entrada indisponível")
+                        input.clear()
                         val size = extractor.readSampleData(input, 0)
                         if (size < 0) {
                             codec.queueInputBuffer(inputIndex, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
@@ -94,30 +90,31 @@ class PartyHost(
                     }
                 }
 
-                val outputIndex = codec.dequeueOutputBuffer(info, 10_000)
-                if (outputIndex >= 0) {
-                    val output = codec.getOutputBuffer(outputIndex)
-                    if (output != null && info.size > 0) {
-                        output.position(info.offset)
-                        output.limit(info.offset + info.size)
-                        while (output.hasRemaining()) {
-                            val count = minOf(output.remaining(), chunk.size)
-                            output.get(chunk, 0, count)
-                            PartyProtocol.writeChunk(out, chunk, count)
+                when (val outputIndex = codec.dequeueOutputBuffer(info, 10_000)) {
+                    MediaCodec.INFO_TRY_AGAIN_LATER, MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> Unit
+                    else -> if (outputIndex >= 0) {
+                        val output = codec.getOutputBuffer(outputIndex)
+                        if (output != null && info.size > 0) {
+                            output.position(info.offset)
+                            output.limit(info.offset + info.size)
+                            while (output.hasRemaining() && running.get() && !socket.isClosed) {
+                                val count = minOf(output.remaining(), chunk.size)
+                                output.get(chunk, 0, count)
+                                PartyProtocol.writeChunk(out, chunk, count)
+                            }
                         }
+                        val eos = (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0
+                        codec.releaseOutputBuffer(outputIndex, false)
+                        if (eos) break
                     }
-                    codec.releaseOutputBuffer(outputIndex, false)
-                    if ((info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) break
                 }
             }
         } finally {
-            codec.stop()
-            codec.release()
+            try { codec?.stop() } catch (_: Exception) {}
+            try { codec?.release() } catch (_: Exception) {}
             extractor.release()
         }
     }
-
-    private fun socketClosed(out: DataOutputStream): Boolean = false
 
     override fun close() {
         if (!running.getAndSet(false)) return
