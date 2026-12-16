@@ -35,6 +35,11 @@ class LivePartyHost(
         const val PORT = 39741
         private const val SIGNAL_RMS_THRESHOLD = 0.0015
         private const val SIGNAL_HOLD_MS = 2_500L
+        private const val CAPTURE_CHUNK_MILLIS = 10
+        private const val BYTES_PER_PCM_FRAME = 4 // PCM16 estéreo
+        private const val CAPTURE_CHUNK_BYTES =
+            PartyProtocol.SAMPLE_RATE / 1_000 * CAPTURE_CHUNK_MILLIS * BYTES_PER_PCM_FRAME
+        private const val MAX_QUEUED_AUDIO_FRAMES = 8
         private const val STATUS_INTERVAL_MS = 1_500L
         private const val TAG = "LanPartyPlayback"
     }
@@ -74,7 +79,7 @@ class LivePartyHost(
                         .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
                         .build()
                 )
-                .setBufferSizeInBytes(maxOf(minBuffer * 2, 48_000))
+                .setBufferSizeInBytes(maxOf(minBuffer * 2, CAPTURE_CHUNK_BYTES * 3))
                 .setAudioPlaybackCaptureConfig(captureConfig)
                 .build()
 
@@ -136,7 +141,9 @@ class LivePartyHost(
     }
 
     private fun captureLoop(audioRecord: AudioRecord) {
-        val buffer = ByteArray(16 * 1024)
+        // Cada leitura representa aproximadamente 10 ms de áudio a 48 kHz estéreo.
+        // Pacotes curtos reduzem a latência de ponta a ponta sem criar milhares de writes/s.
+        val buffer = ByteArray(CAPTURE_CHUNK_BYTES)
         var lastSignalAt = 0L
         var lastStatusAt = 0L
         var lastStatus: String? = null
@@ -256,7 +263,9 @@ class LivePartyHost(
         val id: String = "${socket.inetAddress.hostAddress}:${socket.port}"
         private val remoteAddress = socket.inetAddress.hostAddress ?: "IP desconhecido"
         private val active = AtomicBoolean(true)
-        private val queue = LinkedBlockingDeque<OutboundFrame>(256)
+        // Limita o atraso acumulado. Em congestionamento, áudio velho é descartado
+        // para manter o receptor próximo do tempo real em vez de tocar vários segundos atrasado.
+        private val queue = LinkedBlockingDeque<OutboundFrame>(MAX_QUEUED_AUDIO_FRAMES + 4)
         private val output = DataOutputStream(
             BufferedOutputStream(socket.getOutputStream(), 64 * 1024)
         )
@@ -284,8 +293,17 @@ class LivePartyHost(
             volume = volume
         )
 
-        fun enqueue(packet: ByteArray): Boolean =
-            active.get() && queue.offerLast(OutboundFrame(audio = packet.copyOf()))
+        fun enqueue(packet: ByteArray): Boolean {
+            if (!active.get()) return false
+            val frame = OutboundFrame(audio = packet)
+            if (queue.offerLast(frame)) return true
+
+            // O pacote já é uma cópia imutável criada pelo loop de captura.
+            // Remove o áudio mais antigo pendente e mantém os dados mais recentes.
+            val oldestAudio = queue.firstOrNull { it.audio != null }
+            if (oldestAudio != null) queue.removeFirstOccurrence(oldestAudio)
+            return queue.offerLast(frame)
+        }
 
         fun setVolume(value: Int) {
             if (!active.get()) return
