@@ -17,10 +17,10 @@
   <img src="https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white" alt="Android 8.0+">
   <img src="https://img.shields.io/badge/Kotlin-2.0.21-7F52FF?logo=kotlin&logoColor=white" alt="Kotlin">
   <img src="https://img.shields.io/badge/Network-LAN%20only-2563EB" alt="LAN only">
-  <img src="https://img.shields.io/badge/Version-0.6.1-8B5CF6" alt="Version 0.6.1">
+  <img src="https://img.shields.io/badge/Version-0.6.2-8B5CF6" alt="Version 0.6.2">
 </p>
 
-> **Status: protótipo experimental.** A versão 0.6.0 adiciona identificação dos aparelhos conectados e controle individual de volume pelo anfitrião, além de timeouts explícitos na negociação TCP. Sincronização multiroom e reconexão automática continuam pendentes.
+> **Status: protótipo experimental.** A versão 0.6.2 reduz a latência do fluxo ao vivo com blocos PCM de 10 ms, filas curtas por receptor e reprodução de baixa latência quando suportada pelo Android. A versão também mantém identificação dos aparelhos, volume individual e timeouts na conexão. Sincronização multiroom e reconexão automática continuam pendentes.
 
 ## Visão geral
 
@@ -215,7 +215,7 @@ Estas limitações são importantes para não confundir uma compilação bem-suc
 1. **Sincronização:** os aparelhos não compartilham relógio de reprodução. Variações de rede, buffers e início da conexão podem gerar diferenças audíveis.
 2. **Reconexão:** se um receptor perde a conexão, o cliente atual não tenta entrar novamente automaticamente.
 3. **Segundo plano:** o anfitrião da captura ao vivo usa serviço em primeiro plano. O receptor ainda depende da atividade/processo do aplicativo e pode ser interrompido pelo Android. O caminho de arquivo também ainda não tem um serviço de sessão dedicado.
-4. **Participantes lentos:** o caminho de captura mantém uma fila limitada por receptor. Se ela encher, o receptor lento é removido para não bloquear a transmissão dos demais.
+4. **Baixa latência:** a captura ao vivo envia blocos PCM de aproximadamente 10 ms, mantém no máximo oito blocos pendentes por receptor e descarta áudio antigo quando um cliente atrasa. O receptor solicita o modo `LOW_LATENCY` do Android e usa um buffer menor. O sistema pode ignorar o modo e Wi-Fi instável ainda pode causar cortes.
 5. **Controles:** o anfitrião já consegue ver, remover e ajustar o volume individual dos participantes. Controles remotos de play/pause/seek ainda não existem.
 6. **Arquivo local:** o caminho inicial usa MediaCodec e um formato de transporte fixo. Diferentes taxas de amostragem e canais precisam de normalização/resampling antes de ser considerado robusto.
 7. **Segurança:** o protocolo atual não oferece autenticação nem criptografia. Use apenas em uma rede confiável e não encaminhe as portas para a internet.
