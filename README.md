@@ -47,7 +47,9 @@ O tráfego de descoberta e de áudio acontece dentro da LAN. O aplicativo não u
 | Sincronização precisa entre aparelhos | Pendente | Não há relógio compartilhado nem correção de drift |
 | Reconexão automática | Pendente | Uma queda encerra a conexão atual |
 | Controle remoto de reprodução | Pendente | Play, pause, avançar e voltar não estão implementados |
-| Lista de aparelhos conectados | Implementado | Anfitrião vê nome e IP dos receptores |\n| Volume individual por participante | Implementado | Slider remoto por aparelho, sem afetar os demais |\n| Remover participante | Implementado | Anfitrião encerra uma conexão individual |
+| Lista de aparelhos conectados | Implementado | Anfitrião vê nome e IP dos receptores |
+| Volume individual por participante | Implementado | Slider remoto por aparelho, sem afetar os demais |
+| Remover participante | Implementado | Anfitrião encerra uma conexão individual |
 | Reprodução em segundo plano no receptor | Pendente | O cliente ainda não usa serviço próprio em primeiro plano |
 | Testes em aparelhos físicos | Pendente | A compilação não substitui testes de rede e áudio reais |
 
@@ -69,7 +71,8 @@ No aparelho anfitrião:
 3. Toque em **Criar Party • Transmitir meu áudio**.
 4. Conceda a permissão de áudio solicitada pelo Android.
 5. Confirme a autorização de captura apresentada pelo sistema.
-6. Aguarde o status **Party ativa** e reproduza áudio em um aplicativo compatível com a captura de reprodução do Android.\n7. Os aparelhos conectados aparecem no painel do anfitrião com nome, IP, volume individual e opção de remoção.
+6. Aguarde o status **Party ativa** e reproduza áudio em um aplicativo compatível com a captura de reprodução do Android.
+7. Os aparelhos conectados aparecem no painel do anfitrião com nome, IP, volume individual e opção de remoção.
 
 Também existe a opção **Transmitir arquivo local**, que abre o seletor de arquivos do aparelho.
 
@@ -80,7 +83,8 @@ Nos outros aparelhos:
 1. Abra o LanParty.
 2. Toque em **Encontrar Party na rede**.
 3. Aguarde a busca terminar.
-4. Escolha a Party encontrada e toque em **Entrar**.\n5. Aguarde o status **Conectado ao anfitrião**. O anfitrião verá o nome e IP deste aparelho na lista de participantes.
+4. Escolha a Party encontrada e toque em **Entrar**.
+5. Aguarde o status **Conectado ao anfitrião**. O anfitrião verá o nome e IP deste aparelho na lista de participantes.
 
 A entrada manual continua disponível. Informe o IP do anfitrião ou cole o endereço completo no formato `192.168.1.10:39741`.
 
@@ -201,7 +205,8 @@ LanParty/
 - **PartyHost:** caminho experimental de transmissão de arquivo local.
 - **PartyAdvertiser / PartyBrowser:** anúncio e descoberta por UDP broadcast.
 - **PartyClient:** conexão TCP e reprodução com AudioTrack.
-- **PartyProtocol:** cabeçalho LPA2, frames PCM e comandos bidirecionais de controle.\n- **PartySession:** estado dos participantes e encaminhamento dos comandos do anfitrião.
+- **PartyProtocol:** cabeçalho LPA2, frames PCM e comandos bidirecionais de controle.
+- **PartySession:** estado dos participantes e encaminhamento dos comandos do anfitrião.
 
 ## Limitações conhecidas
 
