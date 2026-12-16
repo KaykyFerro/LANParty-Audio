@@ -1,6 +1,8 @@
 package com.kaykyferro.lanpartyaudio
 
+import android.Manifest
 import android.app.Activity
+import android.content.pm.PackageManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -43,6 +45,16 @@ class MainActivity : ComponentActivity() {
             startLiveParty(result.resultCode, data)
         } else {
             status.text = "Captura cancelada. Autorize a captura de áudio para iniciar a Party."
+        }
+    }
+
+    private val recordAudioPermission = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            launchCaptureConsent()
+        } else {
+            status.text = "Permissão de áudio negada. O Android exige essa permissão para capturar reprodução de outros apps."
         }
     }
 
@@ -142,6 +154,15 @@ class MainActivity : ComponentActivity() {
             status.text = "Captura de áudio de outros apps exige Android 10 ou superior. Use transmitir arquivo local."
             return
         }
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            status.text = "O Android precisa liberar a permissão de áudio para iniciar a captura."
+            recordAudioPermission.launch(Manifest.permission.RECORD_AUDIO)
+            return
+        }
+        launchCaptureConsent()
+    }
+
+    private fun launchCaptureConsent() {
         val manager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
         status.text = "Aguardando autorização do Android para capturar o áudio..."
         capturePermission.launch(manager.createScreenCaptureIntent())
