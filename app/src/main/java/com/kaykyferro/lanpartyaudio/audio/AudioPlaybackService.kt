@@ -13,6 +13,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.util.Log
 import com.kaykyferro.lanpartyaudio.party.LivePartyHost
+import com.kaykyferro.lanpartyaudio.party.PartySession
 import java.util.concurrent.atomic.AtomicBoolean
 
 class AudioPlaybackService : Service() {
@@ -31,9 +32,12 @@ class AudioPlaybackService : Service() {
             return START_NOT_STICKY
         }
 
+        PartySession.publishHostingStatus(false, "Preparando a transmissão de áudio...")
         startCaptureForeground()
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-            updateNotification("Captura ao vivo requer Android 10 ou superior.")
+            val message = "Captura ao vivo requer Android 10 ou superior."
+            updateNotification(message)
+            PartySession.stopHosting(message)
             stopSelf(startId)
             return START_NOT_STICKY
         }
@@ -64,8 +68,9 @@ class AudioPlaybackService : Service() {
             updateNotification("Transmitindo áudio permitido na LAN • porta 39741")
         } catch (e: Exception) {
             Log.e(TAG, "Falha ao iniciar captura LAN", e)
-            updateNotification("Falha na captura: ${e.message ?: "erro desconhecido"}")
-            stopCapture()
+            val message = "Falha ao iniciar a Party: ${e.message ?: "erro desconhecido"}"
+            updateNotification(message)
+            stopCapture(statusMessage = message)
         }
 
         return START_NOT_STICKY
@@ -113,7 +118,10 @@ class AudioPlaybackService : Service() {
             .notify(NOTIFICATION_ID, buildNotification(message))
     }
 
-    private fun stopCapture(stopProjection: Boolean = true) {
+    private fun stopCapture(
+        stopProjection: Boolean = true,
+        statusMessage: String = "Transmissão encerrada."
+    ) {
         if (!stopping.compareAndSet(false, true)) return
         try { liveHost?.close() } catch (_: Exception) {}
         liveHost = null
@@ -121,6 +129,7 @@ class AudioPlaybackService : Service() {
             try { projection?.stop() } catch (_: Exception) {}
         }
         projection = null
+        PartySession.stopHosting(statusMessage)
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }

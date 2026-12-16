@@ -1,32 +1,51 @@
 # Plano de testes manual
 
-Os testes unitários atuais verificam o enquadramento do protocolo. A integração de áudio e rede ainda precisa ser exercitada em dispositivos físicos.
+Os testes unitários verificam o cabeçalho, os frames PCM e os frames de controle LPA2. A integração de áudio e rede ainda precisa ser exercitada em aparelhos físicos.
 
 ## Rede e descoberta
 
 - [ ] Dois aparelhos Android no mesmo Wi-Fi: anfitrião aparece na busca.
 - [ ] Três ou mais aparelhos: todos recebem o mesmo anúncio.
-- [ ] Party encerrada: deixa de aparecer após o período de anúncios e nova busca.
-- [ ] Rede de convidados com isolamento: a aplicação apresenta a ausência de resultados sem travar.
+- [ ] Party encerrada: deixa de aparecer após nova busca.
+- [ ] Rede de convidados com isolamento: a aplicação informa ausência de resultados sem travar.
 - [ ] Busca manual por IP funciona quando broadcast é bloqueado.
 - [ ] VPN ativa não causa seleção de endereço incorreto.
+
+## Conexão e identificação
+
+- [ ] Entrar a partir de uma Party encontrada.
+- [ ] Entrada manual por IPv4.
+- [ ] Conectar à porta errada: a tentativa termina com erro/timeout, sem ficar em "Conectando".
+- [ ] Anfitrião desligado durante a negociação: o receptor apresenta erro e libera a tela.
+- [ ] Depois da negociação LPA2, o receptor muda o status para "Conectado".
+- [ ] O anfitrião lista o nome e IP do aparelho conectado.
+- [ ] Fechar o receptor remove o aparelho da lista do anfitrião.
+- [ ] Atualizar ambos os aparelhos para a versão que suporta LPA2.
+
+## Controles do anfitrião
+
+- [ ] Alterar o volume de um receptor para 100%, 50% e 0%.
+- [ ] Confirmar que o volume de um receptor não altera os demais.
+- [ ] Remover um receptor e confirmar que os outros continuam tocando.
+- [ ] Conectar e remover vários aparelhos em sequência.
+- [ ] Arrastar o slider repetidamente enquanto há áudio sendo transmitido.
+- [ ] Repetir os testes no modo de captura ao vivo e no modo de arquivo local.
 
 ## Captura ao vivo
 
 - [ ] Android 10 ou superior: solicitar RECORD_AUDIO e autorização de MediaProjection.
 - [ ] Cancelar a autorização: Party não inicia.
-- [ ] App de música que permite captura: áudio chega ao receptor.
-- [ ] App que bloqueia captura: erro/ausência de áudio é tratado sem crash.
+- [ ] App de música que permite captura: áudio chega aos receptores.
+- [ ] App que bloqueia captura: ausência de áudio não causa crash.
 - [ ] Encerrar a autorização pelo indicador do Android: serviço e socket são encerrados.
 - [ ] Tela apagada no anfitrião: captura continua enquanto o serviço em primeiro plano estiver ativo.
 
 ## Receptor
 
-- [ ] Conexão manual por IPv4.
-- [ ] Entrada a partir de resultado encontrado.
-- [ ] Perda do Wi-Fi: cliente encerra de maneira controlada.
+- [ ] Perda do Wi-Fi: cliente encerra de maneira controlada e informa desconexão.
 - [ ] Tela apagada no receptor: verificar se o Android suspende a reprodução (limitação atual).
 - [ ] Conectar mais de um receptor e observar cortes/atraso entre aparelhos.
+- [ ] Confirmar que os comandos remotos alteram somente o volume do receptor selecionado.
 
 ## Arquivos locais
 
@@ -38,4 +57,4 @@ Os testes unitários atuais verificam o enquadramento do protocolo. A integraç�
 
 ## Informações a registrar
 
-Para cada teste, anote modelo do aparelho, versão do Android, roteador, tipo de conexão, resultado, latência percebida e logs do Logcat. Remova endereços públicos e dados pessoais antes de compartilhar os logs.
+Para cada teste, anote modelo dos aparelhos, versão do Android, roteador, tipo de conexão, resultado, latência percebida e logs do Logcat. Remova endereços públicos e dados pessoais antes de compartilhar os logs.

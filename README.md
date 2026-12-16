@@ -17,10 +17,10 @@
   <img src="https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white" alt="Android 8.0+">
   <img src="https://img.shields.io/badge/Kotlin-2.0.21-7F52FF?logo=kotlin&logoColor=white" alt="Kotlin">
   <img src="https://img.shields.io/badge/Network-LAN%20only-2563EB" alt="LAN only">
-  <img src="https://img.shields.io/badge/Version-0.5.0-8B5CF6" alt="Version 0.5.0">
+  <img src="https://img.shields.io/badge/Version-0.6.0-8B5CF6" alt="Version 0.6.0">
 </p>
 
-> **Status: protótipo experimental.** O projeto já contém captura de áudio permitida pelo Android, anúncio e busca de Parties na LAN e um receptor TCP. Ainda faltam recursos essenciais para uma experiência multiroom confiável, especialmente sincronização entre aparelhos, reconexão automática e controles remotos.
+> **Status: protótipo experimental.** A versão 0.6.0 adiciona identificação dos aparelhos conectados e controle individual de volume pelo anfitrião, além de timeouts explícitos na negociação TCP. Sincronização multiroom e reconexão automática continuam pendentes.
 
 ## Visão geral
 
@@ -47,7 +47,7 @@ O tráfego de descoberta e de áudio acontece dentro da LAN. O aplicativo não u
 | Sincronização precisa entre aparelhos | Pendente | Não há relógio compartilhado nem correção de drift |
 | Reconexão automática | Pendente | Uma queda encerra a conexão atual |
 | Controle remoto de reprodução | Pendente | Play, pause, avançar e voltar não estão implementados |
-| Volume individual por participante | Pendente | Não existe painel de mixagem |
+| Lista de aparelhos conectados | Implementado | Anfitrião vê nome e IP dos receptores |\n| Volume individual por participante | Implementado | Slider remoto por aparelho, sem afetar os demais |\n| Remover participante | Implementado | Anfitrião encerra uma conexão individual |
 | Reprodução em segundo plano no receptor | Pendente | O cliente ainda não usa serviço próprio em primeiro plano |
 | Testes em aparelhos físicos | Pendente | A compilação não substitui testes de rede e áudio reais |
 
@@ -69,7 +69,7 @@ No aparelho anfitrião:
 3. Toque em **Criar Party • Transmitir meu áudio**.
 4. Conceda a permissão de áudio solicitada pelo Android.
 5. Confirme a autorização de captura apresentada pelo sistema.
-6. Reproduza áudio em um aplicativo compatível com a captura de reprodução do Android.
+6. Aguarde o status **Party ativa** e reproduza áudio em um aplicativo compatível com a captura de reprodução do Android.\n7. Os aparelhos conectados aparecem no painel do anfitrião com nome, IP, volume individual e opção de remoção.
 
 Também existe a opção **Transmitir arquivo local**, que abre o seletor de arquivos do aparelho.
 
@@ -80,7 +80,7 @@ Nos outros aparelhos:
 1. Abra o LanParty.
 2. Toque em **Encontrar Party na rede**.
 3. Aguarde a busca terminar.
-4. Escolha a Party encontrada e toque em **Entrar**.
+4. Escolha a Party encontrada e toque em **Entrar**.\n5. Aguarde o status **Conectado ao anfitrião**. O anfitrião verá o nome e IP deste aparelho na lista de participantes.
 
 A entrada manual continua disponível. Informe o IP do anfitrião ou cole o endereço completo no formato `192.168.1.10:39741`.
 
@@ -201,7 +201,7 @@ LanParty/
 - **PartyHost:** caminho experimental de transmissão de arquivo local.
 - **PartyAdvertiser / PartyBrowser:** anúncio e descoberta por UDP broadcast.
 - **PartyClient:** conexão TCP e reprodução com AudioTrack.
-- **PartyProtocol:** cabeçalho e enquadramento dos blocos PCM.
+- **PartyProtocol:** cabeçalho LPA2, frames PCM e comandos bidirecionais de controle.\n- **PartySession:** estado dos participantes e encaminhamento dos comandos do anfitrião.
 
 ## Limitações conhecidas
 
@@ -211,7 +211,7 @@ Estas limitações são importantes para não confundir uma compilação bem-suc
 2. **Reconexão:** se um receptor perde a conexão, o cliente atual não tenta entrar novamente automaticamente.
 3. **Segundo plano:** o anfitrião da captura ao vivo usa serviço em primeiro plano. O receptor ainda depende da atividade/processo do aplicativo e pode ser interrompido pelo Android. O caminho de arquivo também ainda não tem um serviço de sessão dedicado.
 4. **Participantes lentos:** o caminho de captura mantém uma fila limitada por receptor. Se ela encher, o receptor lento é removido para não bloquear a transmissão dos demais.
-5. **Controles:** não há painel do anfitrião para pausar, avançar, controlar volume ou remover participantes.
+5. **Controles:** o anfitrião já consegue ver, remover e ajustar o volume individual dos participantes. Controles remotos de play/pause/seek ainda não existem.
 6. **Arquivo local:** o caminho inicial usa MediaCodec e um formato de transporte fixo. Diferentes taxas de amostragem e canais precisam de normalização/resampling antes de ser considerado robusto.
 7. **Segurança:** o protocolo atual não oferece autenticação nem criptografia. Use apenas em uma rede confiável e não encaminhe as portas para a internet.
 8. **Descoberta:** UDP broadcast pode ser bloqueado por roteadores, firewalls, VPNs e redes de convidados.
@@ -223,8 +223,8 @@ Estas limitações são importantes para não confundir uma compilação bem-suc
 - [ ] Buffer adaptativo e estratégia de recuperação para conexões instáveis.
 - [ ] Reconexão automática após perda temporária da LAN.
 - [ ] Serviço em primeiro plano para reprodução nos receptores.
-- [ ] Controles de reprodução exclusivos do anfitrião.
-- [ ] Volume individual, lista de participantes e remoção de dispositivos.
+- [ ] Controles de reprodução exclusivos do anfitrião (play/pause/seek).
+- [x] Volume individual, lista de participantes e remoção de dispositivos.
 - [ ] Normalização de áudio para taxa de amostragem e canais compatíveis.
 - [ ] Autenticação de participantes e opção de proteger uma Party.
 - [ ] Testes instrumentados em aparelhos físicos.

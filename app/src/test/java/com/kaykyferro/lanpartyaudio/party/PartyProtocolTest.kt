@@ -39,6 +39,30 @@ class PartyProtocolTest {
     }
 
     @Test
+    fun clientHelloIdentifiesTheConnectedDevice() {
+        val bytes = ByteArrayOutputStream()
+        PartyProtocol.writeClientHello(DataOutputStream(bytes), "Samsung Galaxy")
+
+        val input = DataInputStream(ByteArrayInputStream(bytes.toByteArray()))
+        assertEquals(PartyProtocol.CONTROL_MARKER, input.readInt())
+        assertEquals(PartyProtocol.CLIENT_HELLO, input.readUnsignedByte())
+        assertEquals("Samsung Galaxy", input.readUTF())
+        assertEquals(0, input.available())
+    }
+
+    @Test
+    fun hostVolumeCommandIsClampedToValidRange() {
+        val bytes = ByteArrayOutputStream()
+        PartyProtocol.writeVolume(DataOutputStream(bytes), 140)
+
+        val input = DataInputStream(ByteArrayInputStream(bytes.toByteArray()))
+        assertEquals(PartyProtocol.CONTROL_MARKER, input.readInt())
+        assertEquals(PartyProtocol.HOST_SET_VOLUME, input.readUnsignedByte())
+        assertEquals(100, input.readUnsignedByte())
+        assertEquals(0, input.available())
+    }
+
+    @Test
     fun invalidEmptyChunkIsRejected() {
         val bytes = ByteArrayOutputStream()
         try {

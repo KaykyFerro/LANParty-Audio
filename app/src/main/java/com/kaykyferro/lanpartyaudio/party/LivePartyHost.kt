@@ -8,20 +8,25 @@ import android.media.AudioRecord
 import android.media.projection.MediaProjection
 import android.os.Build
 import androidx.annotation.RequiresApi
+import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
+import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.net.ServerSocket
 import java.net.Socket
-import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.LinkedBlockingDeque
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Captura apenas áudio de reprodução que o Android permite capturar e distribui
- * um único fluxo PCM para todos os receptores da Party pela LAN.
+ * Captura áudio permitido pelo Android e distribui um fluxo PCM para todos os
+ * receptores. Cada socket também recebe comandos de volume vindos do anfitrião.
  */
 @RequiresApi(Build.VERSION_CODES.Q)
-class LivePartyHost(private val context: Context, private val projection: MediaProjection) : AutoCloseable {
+class LivePartyHost(
+    private val context: Context,
+    private val projection: MediaProjection
+) : AutoCloseable {
     companion object { const val PORT = 39741 }
 
     private val running = AtomicBoolean(false)
@@ -35,6 +40,7 @@ class LivePartyHost(private val context: Context, private val projection: MediaP
 
         try {
             val listener = ServerSocket(PORT)
+            listener.reuseAddress = true
             server = listener
 
             val captureConfig = AudioPlaybackCaptureConfiguration.Builder(projection)
@@ -67,28 +73,49 @@ class LivePartyHost(private val context: Context, private val projection: MediaP
             }
             recorder = audioRecord
             audioRecord.startRecording()
+
+            PartySession.attachHostControls(
+                setVolume = { id, volume -> peers.firstOrNull { it.id == id }?.setVolume(volume) },
+                disconnect = { id -> peers.firstOrNull { it.id == id }?.close() }
+            )
             advertiser = PartyAdvertiser(context, "LanParty", PORT).also { it.start() }
+            PartySession.publishHostingStatus(true, "Party ativa. Aguardando aparelhos entrarem...")
 
-            Thread({
-                while (running.get()) {
-                    try {
-                        val socket = listener.accept()
-                        socket.tcpNoDelay = true
-                        socket.keepAlive = true
-                        val peer = Peer(socket)
-                        peer.writeHeader()
-                        peers.add(peer)
-                        peer.start()
-                    } catch (_: Exception) {
-                        if (running.get()) close()
-                    }
-                }
-            }, "LanParty-accept").start()
-
-            Thread({ captureLoop(audioRecord) }, "LanParty-capture").start()
+            Thread({ acceptLoop(listener) }, "LanParty-accept").apply {
+                isDaemon = true
+                start()
+            }
+            Thread({ captureLoop(audioRecord) }, "LanParty-capture").apply {
+                isDaemon = true
+                start()
+            }
         } catch (e: Exception) {
             close()
             throw e
+        }
+    }
+
+    private fun acceptLoop(listener: ServerSocket) {
+        while (running.get()) {
+            val socket = try {
+                listener.accept()
+            } catch (e: Exception) {
+                if (running.get()) close()
+                return
+            }
+
+            try {
+                socket.tcpNoDelay = true
+                socket.keepAlive = true
+                socket.soTimeout = 0
+                val peer = Peer(socket)
+                peer.writeHeader()
+                peers.add(peer)
+                publishPeers()
+                peer.start()
+            } catch (_: Exception) {
+                try { socket.close() } catch (_: Exception) {}
+            }
         }
     }
 
@@ -101,7 +128,6 @@ class LivePartyHost(private val context: Context, private val projection: MediaP
                 peers.forEach { peer ->
                     if (!peer.enqueue(packet)) {
                         // Um receptor congestionado não deve travar os outros participantes.
-                        peers.remove(peer)
                         peer.close()
                     }
                 }
@@ -112,53 +138,127 @@ class LivePartyHost(private val context: Context, private val projection: MediaP
         }
     }
 
+    private fun publishPeers() {
+        PartySession.publishDevices(peers.map { it.snapshot() })
+    }
+
     override fun close() {
         if (!running.getAndSet(false)) return
         try { advertiser?.close() } catch (_: Exception) {}
         advertiser = null
         try { server?.close() } catch (_: Exception) {}
+        server = null
         try { recorder?.stop() } catch (_: Exception) {}
         try { recorder?.release() } catch (_: Exception) {}
         recorder = null
-        peers.forEach { it.close() }
+        peers.toList().forEach { it.close() }
         peers.clear()
         try { projection.stop() } catch (_: Exception) {}
+        PartySession.stopHosting()
     }
 
-    private inner class Peer(private val socket: Socket) {
-        private val active = AtomicBoolean(true)
-        private val queue = ArrayBlockingQueue<ByteArray>(256)
-        private lateinit var output: DataOutputStream
+    private data class OutboundFrame(
+        val audio: ByteArray? = null,
+        val volume: Int? = null
+    )
 
-        fun writeHeader() {
-            output = DataOutputStream(BufferedOutputStream(socket.getOutputStream(), 64 * 1024))
-            PartyProtocol.writeHeader(output)
-        }
+    private inner class Peer(private val socket: Socket) {
+        val id: String = "${socket.inetAddress.hostAddress}:${socket.port}"
+        private val remoteAddress = socket.inetAddress.hostAddress ?: "IP desconhecido"
+        private val active = AtomicBoolean(true)
+        private val queue = LinkedBlockingDeque<OutboundFrame>(256)
+        private val output = DataOutputStream(
+            BufferedOutputStream(socket.getOutputStream(), 64 * 1024)
+        )
+
+        @Volatile private var deviceName = "Dispositivo ${socket.port}"
+        @Volatile private var volume = 100
+
+        fun writeHeader() = PartyProtocol.writeHeader(output)
 
         fun start() {
-            Thread({
-                try {
-                    while (active.get()) {
-                        val packet = queue.take()
-                        PartyProtocol.writeChunk(output, packet, packet.size)
-                    }
-                } catch (_: Exception) {
-                    // Desconexão isolada deste participante.
-                } finally {
-                    active.set(false)
-                    peers.remove(this)
-                    try { socket.close() } catch (_: Exception) {}
-                }
-            }, "LanParty-peer").start()
+            Thread({ writeLoop() }, "LanParty-send-${socket.port}").apply {
+                isDaemon = true
+                start()
+            }
+            Thread({ readControlLoop() }, "LanParty-control-${socket.port}").apply {
+                isDaemon = true
+                start()
+            }
         }
 
+        fun snapshot() = ConnectedPartyDevice(
+            id = id,
+            name = deviceName,
+            address = remoteAddress,
+            volume = volume
+        )
+
         fun enqueue(packet: ByteArray): Boolean =
-            active.get() && queue.offer(packet.copyOf())
+            active.get() && queue.offerLast(OutboundFrame(audio = packet.copyOf()))
+
+        fun setVolume(value: Int) {
+            if (!active.get()) return
+            volume = value.coerceIn(0, 100)
+            if (!queue.offerFirst(OutboundFrame(volume = volume))) {
+                queue.pollLast()
+                queue.offerFirst(OutboundFrame(volume = volume))
+            }
+            publishPeers()
+        }
+
+        private fun writeLoop() {
+            try {
+                while (active.get()) {
+                    val frame = queue.takeFirst()
+                    if (frame.volume != null) {
+                        PartyProtocol.writeVolume(output, frame.volume)
+                    } else {
+                        val packet = frame.audio ?: continue
+                        PartyProtocol.writeChunk(output, packet, packet.size)
+                    }
+                }
+            } catch (_: Exception) {
+                // A perda de um participante não derruba a transmissão para os demais.
+            } finally {
+                close()
+            }
+        }
+
+        private fun readControlLoop() {
+            try {
+                val input = DataInputStream(
+                    BufferedInputStream(socket.getInputStream(), 1024)
+                )
+                while (active.get()) {
+                    val marker = input.readInt()
+                    require(marker == PartyProtocol.CONTROL_MARKER) {
+                        "Comando de participante inválido"
+                    }
+                    when (input.readUnsignedByte()) {
+                        PartyProtocol.CLIENT_HELLO -> {
+                            val receivedName = input.readUTF().trim().take(64)
+                            if (receivedName.isNotBlank()) {
+                                deviceName = receivedName
+                                publishPeers()
+                            }
+                        }
+                        else -> error("Comando de participante desconhecido")
+                    }
+                }
+            } catch (_: Exception) {
+                // EOF é tratado como desconexão normal.
+            } finally {
+                close()
+            }
+        }
 
         fun close() {
             if (!active.getAndSet(false)) return
             queue.clear()
             try { socket.close() } catch (_: Exception) {}
+            peers.remove(this)
+            publishPeers()
         }
     }
 }

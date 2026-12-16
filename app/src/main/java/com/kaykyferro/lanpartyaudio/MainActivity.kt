@@ -7,8 +7,8 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.Uri
 import android.media.projection.MediaProjectionManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.view.Gravity
@@ -17,14 +17,18 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.SeekBar
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import com.kaykyferro.lanpartyaudio.audio.AudioPlaybackService
+import com.kaykyferro.lanpartyaudio.party.ConnectedPartyDevice
 import com.kaykyferro.lanpartyaudio.party.DiscoveredParty
 import com.kaykyferro.lanpartyaudio.party.PartyBrowser
 import com.kaykyferro.lanpartyaudio.party.PartyClient
 import com.kaykyferro.lanpartyaudio.party.PartyHost
+import com.kaykyferro.lanpartyaudio.party.PartySession
 import java.net.Inet4Address
 import java.net.NetworkInterface
 
@@ -33,9 +37,14 @@ class MainActivity : ComponentActivity() {
     private lateinit var ipText: TextView
     private lateinit var addressInput: EditText
     private lateinit var partyResults: LinearLayout
+    private lateinit var participantsTitle: TextView
+    private lateinit var participantsList: LinearLayout
+
     private var host: PartyHost? = null
     private var client: PartyClient? = null
     private var isSearching = false
+    private var isJoining = false
+    private var removePartyObserver: (() -> Unit)? = null
 
     private val audioPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         uri?.let(::startHostingFile)
@@ -81,11 +90,8 @@ class MainActivity : ComponentActivity() {
         }
         root.addView(logo, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
-            0
-        ).apply {
-            weight = 1f
-            bottomMargin = 8
-        })
+            140.dp()
+        ).apply { bottomMargin = 8.dp() })
 
         root.addView(TextView(this).apply {
             text = "LanParty"
@@ -115,6 +121,20 @@ class MainActivity : ComponentActivity() {
             setPadding(0, 12, 0, 12)
         }
         root.addView(status)
+
+        participantsTitle = TextView(this).apply {
+            text = "APARELHOS CONECTADOS (0)"
+            textSize = 14f
+            setTextColor(0xFFDEB7FF.toInt())
+            setPadding(0, 8, 0, 6)
+        }
+        root.addView(participantsTitle)
+
+        participantsList = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        root.addView(participantsList, matchWrap())
+        renderParticipants(emptyList())
 
         root.addView(Button(this).apply {
             text = "CRIAR PARTY • TRANSMITIR MEU ÁUDIO"
@@ -150,8 +170,29 @@ class MainActivity : ComponentActivity() {
             setOnClickListener { joinParty() }
         }, matchWrap())
 
-        setContentView(root)
+        val scroll = ScrollView(this).apply {
+            isFillViewport = true
+            addView(root)
+        }
+        setContentView(scroll)
         refreshIp()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        removePartyObserver = PartySession.observe { snapshot ->
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                snapshot.status?.let { status.text = it }
+                renderParticipants(snapshot.devices)
+            }
+        }
+    }
+
+    override fun onStop() {
+        removePartyObserver?.invoke()
+        removePartyObserver = null
+        super.onStop()
     }
 
     override fun onResume() {
@@ -159,10 +200,78 @@ class MainActivity : ComponentActivity() {
         if (::ipText.isInitialized) refreshIp()
     }
 
+    private fun Int.dp(): Int = (this * resources.displayMetrics.density).toInt()
+
     private fun matchWrap() = LinearLayout.LayoutParams(
         ViewGroup.LayoutParams.MATCH_PARENT,
         ViewGroup.LayoutParams.WRAP_CONTENT
-    ).apply { topMargin = 6 }
+    ).apply { topMargin = 6.dp() }
+
+    private fun renderParticipants(devices: List<ConnectedPartyDevice>) {
+        if (!::participantsList.isInitialized) return
+        participantsTitle.text = "APARELHOS CONECTADOS (${devices.size})"
+        participantsList.removeAllViews()
+
+        if (devices.isEmpty()) {
+            participantsList.addView(TextView(this).apply {
+                text = "Nenhum aparelho conectado ainda."
+                textSize = 13f
+                setTextColor(0xFF9296A3.toInt())
+                setPadding(8, 4, 8, 10)
+            })
+            return
+        }
+
+        devices.forEach { device ->
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(12, 10, 12, 10)
+                setBackgroundColor(0xFF1B1B25.toInt())
+            }
+
+            val header = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            val details = TextView(this).apply {
+                text = "${device.name}\n${device.address}"
+                textSize = 14f
+                setTextColor(0xFFFFFFFF.toInt())
+            }
+            header.addView(details, LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
+            ))
+            header.addView(Button(this).apply {
+                text = "REMOVER"
+                setOnClickListener { PartySession.disconnectDevice(device.id) }
+            })
+            card.addView(header)
+
+            val volumeLabel = TextView(this).apply {
+                text = "Volume deste aparelho: ${device.volume}%"
+                textSize = 12f
+                setTextColor(0xFFB7BBC7.toInt())
+                setPadding(0, 6, 0, 0)
+            }
+            card.addView(volumeLabel)
+
+            card.addView(SeekBar(this).apply {
+                max = 100
+                progress = device.volume
+                contentDescription = "Volume de ${device.name}"
+                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                        volumeLabel.text = "Volume deste aparelho: ${progress}%"
+                        if (fromUser) PartySession.setDeviceVolume(device.id, progress)
+                    }
+                    override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
+                    override fun onStopTrackingTouch(seekBar: SeekBar?) = Unit
+                })
+            })
+
+            participantsList.addView(card, matchWrap())
+        }
+    }
 
     private fun requestLiveCapture() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
@@ -195,7 +304,7 @@ class MainActivity : ComponentActivity() {
             } else {
                 startService(serviceIntent)
             }
-            status.text = "Party iniciada. Reproduza áudio em um app compatível. IP: ${localIpv4() ?: "indisponível"}"
+            status.text = "Iniciando a Party e preparando o servidor de áudio..."
         } catch (e: Exception) {
             status.text = "Não foi possível iniciar a transmissão: ${e.message}"
         }
@@ -213,9 +322,6 @@ class MainActivity : ComponentActivity() {
                 val server = PartyHost(this, uri)
                 server.start()
                 host = server
-                runOnUiThread {
-                    status.text = "Party de arquivo ativa. Os outros aparelhos já podem encontrá-la na rede."
-                }
             } catch (e: Exception) {
                 runOnUiThread { status.text = "Erro ao criar Party: ${e.message}" }
             }
@@ -229,14 +335,11 @@ class MainActivity : ComponentActivity() {
         status.text = "Procurando Parties na rede local por até 5 segundos..."
 
         Thread {
-            val result = runCatching {
-                PartyBrowser.find(this, 5_000L)
-            }
+            val result = runCatching { PartyBrowser.find(this, 5_000L) }
 
             runOnUiThread {
                 isSearching = false
                 partyResults.removeAllViews()
-
                 result.fold(
                     onSuccess = { parties ->
                         if (parties.isEmpty()) {
@@ -279,6 +382,11 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun joinParty() {
+        if (isJoining) {
+            status.text = "Aguarde a tentativa atual de conexão terminar."
+            return
+        }
+
         val enteredAddress = addressInput.text.toString().trim()
         if (enteredAddress.isBlank()) {
             status.text = "Escolha uma Party encontrada ou informe o IP do anfitrião."
@@ -293,16 +401,53 @@ class MainActivity : ComponentActivity() {
             return
         }
 
-        status.text = "Conectando a $hostAddress:$port..."
+        client?.close()
+        isJoining = true
+        status.text = "Conectando a ${hostAddress}:${port}..."
+        val receiver = PartyClient(hostAddress, port)
+        client = receiver
+
+        val deviceName = "${Build.MANUFACTURER} ${Build.MODEL}".trim().ifBlank { Build.DEVICE }
         Thread {
             try {
-                val receiver = PartyClient(hostAddress, port)
-                client = receiver
-                receiver.connectAndPlay()
+                receiver.connectAndPlay(
+                    deviceName = deviceName,
+                    onConnected = {
+                        runOnUiThread {
+                            if (client === receiver && !isFinishing && !isDestroyed) {
+                                isJoining = false
+                                status.text = "Conectado ao anfitrião ${hostAddress}. Recebendo áudio."
+                            }
+                        }
+                    },
+                    onDisconnected = { reason ->
+                        runOnUiThread {
+                            if (client === receiver && !isFinishing && !isDestroyed) {
+                                client = null
+                                isJoining = false
+                                status.text = "Desconectado: ${reason}"
+                            }
+                        }
+                    }
+                )
             } catch (e: Exception) {
-                runOnUiThread { status.text = "Falha na conexão: ${e.message}" }
+                runOnUiThread {
+                    if (client === receiver && !isFinishing && !isDestroyed) {
+                        client = null
+                        isJoining = false
+                        status.text = "Falha na conexão: ${e.message ?: "não foi possível conectar"}"
+                    }
+                }
+            } finally {
+                runOnUiThread {
+                    if (client === receiver && isJoining) isJoining = false
+                }
             }
-        }.start()
+        }.apply {
+            name = "LanParty-connect"
+            isDaemon = true
+            start()
+        }
     }
 
     private fun refreshIp() {
@@ -338,6 +483,8 @@ class MainActivity : ComponentActivity() {
     } catch (_: Exception) { null }
 
     override fun onDestroy() {
+        removePartyObserver?.invoke()
+        removePartyObserver = null
         host?.close()
         client?.close()
         super.onDestroy()

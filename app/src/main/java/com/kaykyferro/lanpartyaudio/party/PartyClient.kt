@@ -4,9 +4,12 @@ import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
 import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
 import java.io.DataInputStream
+import java.io.DataOutputStream
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.net.SocketTimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
 
 class PartyClient(
@@ -14,20 +17,40 @@ class PartyClient(
     private val port: Int
 ) : AutoCloseable {
     private val running = AtomicBoolean(false)
-    private var socket: Socket? = null
-    private var track: AudioTrack? = null
 
-    fun connectAndPlay() {
+    @Volatile private var socket: Socket? = null
+    @Volatile private var track: AudioTrack? = null
+
+    fun connectAndPlay(
+        deviceName: String,
+        onConnected: () -> Unit,
+        onDisconnected: (String) -> Unit
+    ) {
         check(running.compareAndSet(false, true)) { "Cliente já está ativo" }
+
+        var connected = false
+        var disconnectReason = "Conexão encerrada pelo anfitrião."
+
         try {
             val connection = Socket()
             socket = connection
             connection.tcpNoDelay = true
             connection.keepAlive = true
-            connection.connect(InetSocketAddress(host, port), 8_000)
+            connection.connect(InetSocketAddress(host, port), CONNECT_TIMEOUT_MS)
+            // A conexão TCP pode abrir mesmo que exista um serviço errado na porta.
+            // O timeout do cabeçalho impede a tela de ficar eternamente em "conectando".
+            connection.soTimeout = HANDSHAKE_TIMEOUT_MS
 
-            val input = DataInputStream(BufferedInputStream(connection.getInputStream(), 64 * 1024))
+            val input = DataInputStream(
+                BufferedInputStream(connection.getInputStream(), 64 * 1024)
+            )
             PartyProtocol.readHeader(input)
+
+            val output = DataOutputStream(
+                BufferedOutputStream(connection.getOutputStream(), 1024)
+            )
+            PartyProtocol.writeClientHello(output, deviceName)
+            connection.soTimeout = 0
 
             val minimum = AudioTrack.getMinBufferSize(
                 PartyProtocol.SAMPLE_RATE,
@@ -35,6 +58,7 @@ class PartyClient(
                 AudioFormat.ENCODING_PCM_16BIT
             )
             require(minimum > 0) { "Formato PCM não suportado pelo aparelho" }
+
             val player = AudioTrack.Builder()
                 .setAudioAttributes(
                     AudioAttributes.Builder()
@@ -52,31 +76,82 @@ class PartyClient(
                 .setBufferSizeInBytes(minimum * 4)
                 .setTransferMode(AudioTrack.MODE_STREAM)
                 .build()
+
+            if (!running.get()) {
+                player.release()
+                return
+            }
+            check(player.state == AudioTrack.STATE_INITIALIZED) {
+                "O Android não conseguiu inicializar a saída de áudio."
+            }
+
             track = player
             player.play()
+            connected = true
+            onConnected()
 
             while (running.get()) {
-                val length = input.readInt()
-                require(length in 1..PartyProtocol.MAX_CHUNK) { "Pacote PCM inválido" }
-                val bytes = ByteArray(length)
+                val frameLength = input.readInt()
+
+                if (frameLength == PartyProtocol.CONTROL_MARKER) {
+                    when (input.readUnsignedByte()) {
+                        PartyProtocol.HOST_SET_VOLUME -> {
+                            val volume = input.readUnsignedByte()
+                            player.setVolume(volume / 100f)
+                        }
+                        else -> error("Comando recebido do anfitrião é inválido.")
+                    }
+                    continue
+                }
+
+                require(frameLength in 1..PartyProtocol.MAX_CHUNK) {
+                    "Pacote PCM inválido: $frameLength"
+                }
+
+                val bytes = ByteArray(frameLength)
                 input.readFully(bytes)
+
                 var offset = 0
                 while (offset < bytes.size && running.get()) {
-                    val written = player.write(bytes, offset, bytes.size - offset, AudioTrack.WRITE_BLOCKING)
+                    val written = player.write(
+                        bytes,
+                        offset,
+                        bytes.size - offset,
+                        AudioTrack.WRITE_BLOCKING
+                    )
                     if (written < 0) error("Falha de áudio: $written")
-                    offset += written
+                    if (written > 0) offset += written
+                    else Thread.yield()
                 }
             }
+        } catch (e: SocketTimeoutException) {
+            disconnectReason = "O anfitrião não respondeu ao protocolo em até 8 segundos."
+            if (!connected) throw SocketTimeoutException(disconnectReason)
+        } catch (e: Exception) {
+            disconnectReason = e.message ?: "A conexão foi interrompida."
+            if (!connected) throw e
         } finally {
             close()
+            if (connected) onDisconnected(disconnectReason)
         }
     }
 
     override fun close() {
-        if (!running.getAndSet(false)) return
+        running.set(false)
         try { socket?.close() } catch (_: Exception) {}
-        try { track?.pause(); track?.flush(); track?.release() } catch (_: Exception) {}
-        track = null
         socket = null
+
+        val player = track
+        track = null
+        try {
+            player?.pause()
+            player?.flush()
+            player?.release()
+        } catch (_: Exception) {}
+    }
+
+    companion object {
+        private const val CONNECT_TIMEOUT_MS = 6_000
+        private const val HANDSHAKE_TIMEOUT_MS = 8_000
     }
 }

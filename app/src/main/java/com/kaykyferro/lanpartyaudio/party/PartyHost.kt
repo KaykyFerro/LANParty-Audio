@@ -5,7 +5,9 @@ import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.net.Uri
+import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
+import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.net.ServerSocket
 import java.net.Socket
@@ -13,51 +15,71 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Host LAN inicial. Cada receptor recebe um decoder independente nesta versão
- * de protótipo. O controle de transporte remoto não é exposto aos clientes.
+ * Host de arquivo local. Cada receptor recebe seu decoder independente.
+ * O canal TCP também permite identificar aparelhos e controlar o volume remoto.
  */
-class PartyHost(private val context: Context, private val source: Uri) : AutoCloseable {
+class PartyHost(
+    private val context: Context,
+    private val source: Uri
+) : AutoCloseable {
     companion object { const val PORT = 39741 }
 
     private val running = AtomicBoolean(false)
-    private val clients = CopyOnWriteArrayList<Socket>()
+    private val peers = CopyOnWriteArrayList<Peer>()
     private var server: ServerSocket? = null
     private var advertiser: PartyAdvertiser? = null
 
     fun start() {
         check(running.compareAndSet(false, true)) { "Party já iniciada" }
-        val listener = ServerSocket(PORT)
-        server = listener
-        advertiser = PartyAdvertiser(context, "LanParty", PORT).also { it.start() }
-        Thread({
-            while (running.get()) {
-                try {
-                    val socket = listener.accept()
-                    socket.tcpNoDelay = true
-                    socket.keepAlive = true
-                    clients.add(socket)
-                    Thread({ streamTo(socket) }, "LPA-receiver").start()
-                } catch (e: Exception) {
-                    if (running.get()) close()
-                }
-            }
-        }, "LPA-listener").start()
-    }
 
-    private fun streamTo(socket: Socket) {
         try {
-            val out = DataOutputStream(BufferedOutputStream(socket.getOutputStream(), 64 * 1024))
-            PartyProtocol.writeHeader(out)
-            streamPcm(out, socket)
-        } catch (_: Exception) {
-            // A perda de um receptor não derruba a Party nem os demais.
-        } finally {
-            clients.remove(socket)
-            try { socket.close() } catch (_: Exception) {}
+            val listener = ServerSocket(PORT)
+            listener.reuseAddress = true
+            server = listener
+
+            PartySession.attachHostControls(
+                setVolume = { id, volume -> peers.firstOrNull { it.id == id }?.setVolume(volume) },
+                disconnect = { id -> peers.firstOrNull { it.id == id }?.close() }
+            )
+            advertiser = PartyAdvertiser(context, "LanParty", PORT).also { it.start() }
+            PartySession.publishHostingStatus(true, "Party de arquivo ativa. Aguardando aparelhos entrarem...")
+
+            Thread({
+                while (running.get()) {
+                    val socket = try {
+                        listener.accept()
+                    } catch (_: Exception) {
+                        if (running.get()) close()
+                        break
+                    }
+
+                    try {
+                        socket.tcpNoDelay = true
+                        socket.keepAlive = true
+                        val peer = Peer(socket)
+                        peer.writeHeader()
+                        peers.add(peer)
+                        publishPeers()
+                        peer.startReader()
+                        Thread({ streamTo(peer) }, "LPA-receiver-${socket.port}").apply {
+                            isDaemon = true
+                            start()
+                        }
+                    } catch (_: Exception) {
+                        try { socket.close() } catch (_: Exception) {}
+                    }
+                }
+            }, "LPA-listener").apply {
+                isDaemon = true
+                start()
+            }
+        } catch (e: Exception) {
+            close()
+            throw e
         }
     }
 
-    private fun streamPcm(out: DataOutputStream, socket: Socket) {
+    private fun streamTo(peer: Peer) {
         val extractor = MediaExtractor()
         var codec: MediaCodec? = null
         try {
@@ -75,7 +97,7 @@ class PartyHost(private val context: Context, private val source: Uri) : AutoClo
             val info = MediaCodec.BufferInfo()
             val chunk = ByteArray(PartyProtocol.MAX_CHUNK)
             var inputDone = false
-            while (running.get() && !socket.isClosed) {
+            while (running.get() && peer.isActive()) {
                 if (!inputDone) {
                     val inputIndex = codec.dequeueInputBuffer(10_000)
                     if (inputIndex >= 0) {
@@ -99,10 +121,10 @@ class PartyHost(private val context: Context, private val source: Uri) : AutoClo
                         if (output != null && info.size > 0) {
                             output.position(info.offset)
                             output.limit(info.offset + info.size)
-                            while (output.hasRemaining() && running.get() && !socket.isClosed) {
+                            while (output.hasRemaining() && running.get() && peer.isActive()) {
                                 val count = minOf(output.remaining(), chunk.size)
                                 output.get(chunk, 0, count)
-                                PartyProtocol.writeChunk(out, chunk, count)
+                                peer.writeChunk(chunk, count)
                             }
                         }
                         val eos = (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0
@@ -111,11 +133,18 @@ class PartyHost(private val context: Context, private val source: Uri) : AutoClo
                     }
                 }
             }
+        } catch (_: Exception) {
+            // Uma falha em um receptor não deve derrubar a Party.
         } finally {
             try { codec?.stop() } catch (_: Exception) {}
             try { codec?.release() } catch (_: Exception) {}
             extractor.release()
+            peer.close()
         }
+    }
+
+    private fun publishPeers() {
+        PartySession.publishDevices(peers.map { it.snapshot() })
     }
 
     override fun close() {
@@ -123,7 +152,87 @@ class PartyHost(private val context: Context, private val source: Uri) : AutoClo
         try { advertiser?.close() } catch (_: Exception) {}
         advertiser = null
         try { server?.close() } catch (_: Exception) {}
-        clients.forEach { try { it.close() } catch (_: Exception) {} }
-        clients.clear()
+        server = null
+        peers.toList().forEach { it.close() }
+        peers.clear()
+        PartySession.stopHosting()
+    }
+
+    private inner class Peer(private val socket: Socket) {
+        val id: String = "${socket.inetAddress.hostAddress}:${socket.port}"
+        private val remoteAddress = socket.inetAddress.hostAddress ?: "IP desconhecido"
+        private val active = AtomicBoolean(true)
+        private val outputLock = Any()
+        private val output = DataOutputStream(
+            BufferedOutputStream(socket.getOutputStream(), 64 * 1024)
+        )
+
+        @Volatile private var deviceName = "Dispositivo ${socket.port}"
+        @Volatile private var volume = 100
+
+        fun isActive(): Boolean = active.get()
+
+        fun writeHeader() {
+            synchronized(outputLock) { PartyProtocol.writeHeader(output) }
+        }
+
+        fun writeChunk(bytes: ByteArray, count: Int) {
+            synchronized(outputLock) {
+                if (active.get()) PartyProtocol.writeChunk(output, bytes, count)
+            }
+        }
+
+        fun setVolume(value: Int) {
+            if (!active.get()) return
+            volume = value.coerceIn(0, 100)
+            runCatching {
+                synchronized(outputLock) {
+                    if (active.get()) PartyProtocol.writeVolume(output, volume)
+                }
+            }.onFailure { close() }
+            publishPeers()
+        }
+
+        fun snapshot() = ConnectedPartyDevice(id, deviceName, remoteAddress, volume)
+
+        fun startReader() {
+            Thread({
+                try {
+                    val input = DataInputStream(
+                        BufferedInputStream(socket.getInputStream(), 1024)
+                    )
+                    while (active.get()) {
+                        val marker = input.readInt()
+                        require(marker == PartyProtocol.CONTROL_MARKER) {
+                            "Comando de participante inválido"
+                        }
+                        when (input.readUnsignedByte()) {
+                            PartyProtocol.CLIENT_HELLO -> {
+                                val receivedName = input.readUTF().trim().take(64)
+                                if (receivedName.isNotBlank()) {
+                                    deviceName = receivedName
+                                    publishPeers()
+                                }
+                            }
+                            else -> error("Comando de participante desconhecido")
+                        }
+                    }
+                } catch (_: Exception) {
+                    // EOF é tratado como desconexão normal.
+                } finally {
+                    close()
+                }
+            }, "LPA-control-${socket.port}").apply {
+                isDaemon = true
+                start()
+            }
+        }
+
+        fun close() {
+            if (!active.getAndSet(false)) return
+            try { socket.close() } catch (_: Exception) {}
+            peers.remove(this)
+            publishPeers()
+        }
     }
 }
