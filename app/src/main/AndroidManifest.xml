@@ -9,7 +9,9 @@
 
     <application
         android:allowBackup="false"
-        android:label="LANParty Audio"
+        android:icon="@drawable/lanparty_logo"
+        android:label="LanParty"
+        android:roundIcon="@drawable/lanparty_logo"
         android:supportsRtl="true"
         android:theme="@android:style/Theme.Material.NoActionBar">
         <activity
