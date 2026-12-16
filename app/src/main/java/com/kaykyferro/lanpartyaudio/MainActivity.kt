@@ -4,72 +4,61 @@ import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.view.ViewGroup
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
-import android.view.ViewGroup
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.appcompat.app.AppCompatActivity
-import com.kaykyferro.lanpartyaudio.audio.AudioPlaybackService
-import com.kaykyferro.lanpartyaudio.party.PartyHost
 import com.kaykyferro.lanpartyaudio.party.PartyClient
+import com.kaykyferro.lanpartyaudio.party.PartyHost
 import java.net.Inet4Address
 import java.net.NetworkInterface
 
 class MainActivity : Activity() {
     private lateinit var status: TextView
-    private lateinit var hostButton: Button
-    private lateinit var joinButton: Button
     private lateinit var addressInput: EditText
     private var host: PartyHost? = null
     private var client: PartyClient? = null
 
     private val audioPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
-        if (uri != null) startHosting(uri)
+        uri?.let(::startHosting)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        buildUi()
-    }
-
-    private fun buildUi() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(36, 48, 36, 36)
             setBackgroundColor(0xFF101116.toInt())
         }
-        val title = TextView(this).apply {
+        root.addView(TextView(this).apply {
             text = "LANParty Audio"
             textSize = 28f
             setTextColor(0xFFFFFFFF.toInt())
-        }
+        })
         status = TextView(this).apply {
             text = "Pronto para criar ou entrar em uma Party."
             textSize = 15f
             setTextColor(0xFFB7BBC7.toInt())
             setPadding(0, 24, 0, 24)
         }
-        hostButton = Button(this).apply {
+        root.addView(status)
+        root.addView(Button(this).apply {
             text = "CRIAR PARTY"
             setOnClickListener { audioPicker.launch(arrayOf("audio/*")) }
-        }
+        }, matchWrap())
         addressInput = EditText(this).apply {
             hint = "IP do anfitrião (ex.: 192.168.1.10)"
             setSingleLine(true)
             setTextColor(0xFFFFFFFF.toInt())
             setHintTextColor(0xFF9296A3.toInt())
         }
-        joinButton = Button(this).apply {
+        root.addView(addressInput, matchWrap())
+        root.addView(Button(this).apply {
             text = "ENTRAR NA PARTY"
             setOnClickListener { joinParty() }
-        }
-        root.addView(title)
-        root.addView(status)
-        root.addView(hostButton, matchWrap())
-        root.addView(addressInput, matchWrap())
-        root.addView(joinButton, matchWrap())
+        }, matchWrap())
         setContentView(root)
     }
 
@@ -82,19 +71,20 @@ class MainActivity : Activity() {
         try {
             contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
         } catch (_: SecurityException) {
-            // Alguns provedores não oferecem permissão persistente.
+            // O provedor pode oferecer apenas acesso temporário.
         }
+        status.text = "Iniciando Party..."
         Thread {
             try {
                 val server = PartyHost(this, uri)
                 server.start()
                 host = server
-                val ip = localIpv4() ?: "IP indisponível"
+                val ip = localIpv4() ?: "IP não identificado"
                 runOnUiThread {
-                    status.text = "Party ativa\nEndereço: $ip\nPorta: ${PartyHost.PORT}\nAguardando participantes…"
+                    status.text = "Party ativa\nEndereço: $ip\nPorta: ${PartyHost.PORT}\nSelecione o arquivo antes de iniciar os receptores."
                 }
             } catch (e: Exception) {
-                runOnUiThread { status.text = "Não foi possível criar a Party: ${e.message}" }
+                runOnUiThread { status.text = "Erro ao criar Party: ${e.message}" }
             }
         }.start()
     }
@@ -102,33 +92,29 @@ class MainActivity : Activity() {
     private fun joinParty() {
         val address = addressInput.text.toString().trim()
         if (address.isBlank()) {
-            status.text = "Informe o IP exibido no aparelho anfitrião."
+            status.text = "Informe o IP do anfitrião."
             return
         }
-        status.text = "Conectando a $address…"
+        status.text = "Conectando a $address..."
         Thread {
             try {
                 val receiver = PartyClient(this, address, PartyHost.PORT)
-                receiver.connectAndPlay()
                 client = receiver
-                runOnUiThread { status.text = "Conectado à Party de $address. Reprodução ativa." }
+                receiver.connectAndPlay()
             } catch (e: Exception) {
-                runOnUiThread { status.text = "Falha ao entrar: ${e.message}" }
+                runOnUiThread { status.text = "Falha na conexão: ${e.message}" }
             }
         }.start()
+        status.text = "Conexão solicitada para $address."
     }
 
-    private fun localIpv4(): String? {
-        return try {
-            NetworkInterface.getNetworkInterfaces().toList()
-                .flatMap { it.inetAddresses.toList() }
-                .filterIsInstance<Inet4Address>()
-                .firstOrNull { !it.isLoopbackAddress && it.isSiteLocalAddress }
-                ?.hostAddress
-        } catch (_: Exception) {
-            null
-        }
-    }
+    private fun localIpv4(): String? = try {
+        NetworkInterface.getNetworkInterfaces().toList()
+            .flatMap { it.inetAddresses.toList() }
+            .filterIsInstance<Inet4Address>()
+            .firstOrNull { !it.isLoopbackAddress && it.isSiteLocalAddress }
+            ?.hostAddress
+    } catch (_: Exception) { null }
 
     override fun onDestroy() {
         host?.close()
