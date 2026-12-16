@@ -17,7 +17,7 @@
   <img src="https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white" alt="Android 8.0+">
   <img src="https://img.shields.io/badge/Kotlin-2.0.21-7F52FF?logo=kotlin&logoColor=white" alt="Kotlin">
   <img src="https://img.shields.io/badge/Network-LAN%20only-2563EB" alt="LAN only">
-  <img src="https://img.shields.io/badge/Version-0.6.0-8B5CF6" alt="Version 0.6.0">
+  <img src="https://img.shields.io/badge/Version-0.6.1-8B5CF6" alt="Version 0.6.1">
 </p>
 
 > **Status: protótipo experimental.** A versão 0.6.0 adiciona identificação dos aparelhos conectados e controle individual de volume pelo anfitrião, além de timeouts explícitos na negociação TCP. Sincronização multiroom e reconexão automática continuam pendentes.
@@ -37,7 +37,7 @@ O tráfego de descoberta e de áudio acontece dentro da LAN. O aplicativo não u
 | Aplicativo Android | Implementado | Kotlin, Android SDK e interface nativa |
 | Nome e identidade visual | Implementado | Nome exibido: LanParty |
 | Exibição e cópia do IP local | Implementado | Mostra IPv4 e porta TCP |
-| Criar Party com captura ao vivo | Implementado experimentalmente | Android 10+ e autorização explícita |
+| Criar Party com captura ao vivo | Implementado experimentalmente | Playback interno no Android 10+; não usa microfone |
 | Selecionar arquivo local | Implementado experimentalmente | Decodificação inicial com MediaExtractor/MediaCodec |
 | Anúncio de Party na LAN | Implementado | UDP broadcast |
 | Encontrar Parties na rede | Implementado | Busca por janela de cinco segundos |
@@ -72,7 +72,7 @@ No aparelho anfitrião:
 4. Conceda a permissão de áudio solicitada pelo Android.
 5. Confirme a autorização de captura apresentada pelo sistema.
 6. Aguarde o status **Party ativa** e reproduza áudio em um aplicativo compatível com a captura de reprodução do Android.
-7. Os aparelhos conectados aparecem no painel do anfitrião com nome, IP, volume individual e opção de remoção.
+9. Os aparelhos conectados aparecem no painel do anfitrião com nome, IP, volume individual e opção de remoção.
 
 Também existe a opção **Transmitir arquivo local**, que abre o seletor de arquivos do aparelho.
 
@@ -99,7 +99,7 @@ A entrada manual continua disponível. Informe o IP do anfitrião ou cole o ende
 | Rede | Wi-Fi/LAN IPv4 com comunicação entre clientes |
 | Internet | Não é necessária durante o uso na LAN |
 
-A captura ao vivo usa a API **Audio Playback Capture**. Ela está sujeita às políticas do Android e do aplicativo que está reproduzindo o conteúdo.
+A captura ao vivo usa a API **Audio Playback Capture** e transmite o áudio reproduzido no aparelho anfitrião, não o microfone. O Android exige a permissão `RECORD_AUDIO` para liberar essa API, mas o código não seleciona uma fonte de microfone.
 
 Um aplicativo de origem pode impedir a captura. Conteúdo protegido, DRM, chamadas e outros usos privados não são garantidos e podem não ser disponibilizados para o LanParty. A autorização do sistema é obrigatória; o aplicativo não tenta contorná-la.
 

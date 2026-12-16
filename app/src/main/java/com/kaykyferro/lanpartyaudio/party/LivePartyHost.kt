@@ -7,6 +7,8 @@ import android.media.AudioPlaybackCaptureConfiguration
 import android.media.AudioRecord
 import android.media.projection.MediaProjection
 import android.os.Build
+import android.os.SystemClock
+import android.util.Log
 import androidx.annotation.RequiresApi
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
@@ -17,17 +19,25 @@ import java.net.Socket
 import java.util.concurrent.LinkedBlockingDeque
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.sqrt
 
 /**
- * Captura áudio permitido pelo Android e distribui um fluxo PCM para todos os
- * receptores. Cada socket também recebe comandos de volume vindos do anfitrião.
+ * Captura o playback interno permitido pelo Android usando AudioPlaybackCapture.
+ * RECORD_AUDIO é uma permissão exigida pelo Android para acessar esta API de
+ * reprodução. O fluxo não seleciona uma entrada de microfone.
  */
 @RequiresApi(Build.VERSION_CODES.Q)
 class LivePartyHost(
     private val context: Context,
     private val projection: MediaProjection
 ) : AutoCloseable {
-    companion object { const val PORT = 39741 }
+    companion object {
+        const val PORT = 39741
+        private const val SIGNAL_RMS_THRESHOLD = 0.0015
+        private const val SIGNAL_HOLD_MS = 2_500L
+        private const val STATUS_INTERVAL_MS = 1_500L
+        private const val TAG = "LanPartyPlayback"
+    }
 
     private val running = AtomicBoolean(false)
     private val peers = CopyOnWriteArrayList<Peer>()
@@ -69,17 +79,23 @@ class LivePartyHost(
                 .build()
 
             check(audioRecord.state == AudioRecord.STATE_INITIALIZED) {
-                "Não foi possível inicializar a captura de áudio."
+                "O Android não conseguiu inicializar a captura de reprodução."
             }
             recorder = audioRecord
             audioRecord.startRecording()
+            check(audioRecord.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
+                "O Android não iniciou a captura do áudio reproduzido."
+            }
 
             PartySession.attachHostControls(
                 setVolume = { id, volume -> peers.firstOrNull { it.id == id }?.setVolume(volume) },
                 disconnect = { id -> peers.firstOrNull { it.id == id }?.close() }
             )
             advertiser = PartyAdvertiser(context, "LanParty", PORT).also { it.start() }
-            PartySession.publishHostingStatus(true, "Party ativa. Aguardando aparelhos entrarem...")
+            PartySession.publishHostingStatus(
+                true,
+                "Party ativa. Reproduza áudio no aparelho anfitrião. Microfone não é usado."
+            )
 
             Thread({ acceptLoop(listener) }, "LanParty-accept").apply {
                 isDaemon = true
@@ -121,21 +137,95 @@ class LivePartyHost(
 
     private fun captureLoop(audioRecord: AudioRecord) {
         val buffer = ByteArray(16 * 1024)
-        while (running.get()) {
-            val count = audioRecord.read(buffer, 0, buffer.size, AudioRecord.READ_BLOCKING)
-            if (count > 0) {
-                val packet = buffer.copyOf(count)
-                peers.forEach { peer ->
-                    if (!peer.enqueue(packet)) {
-                        // Um receptor congestionado não deve travar os outros participantes.
-                        peer.close()
+        var lastSignalAt = 0L
+        var lastStatusAt = 0L
+        var lastStatus: String? = null
+
+        try {
+            while (running.get()) {
+                val count = audioRecord.read(
+                    buffer,
+                    0,
+                    buffer.size,
+                    AudioRecord.READ_BLOCKING
+                )
+
+                if (count > 0) {
+                    val now = SystemClock.elapsedRealtime()
+                    val rms = calculateRms(buffer, count)
+
+                    if (rms >= SIGNAL_RMS_THRESHOLD) lastSignalAt = now
+
+                    if (now - lastStatusAt >= STATUS_INTERVAL_MS) {
+                        val signalDetected = lastSignalAt > 0L && now - lastSignalAt <= SIGNAL_HOLD_MS
+                        val message = if (signalDetected) {
+                            val receiverCount = peers.size
+                            if (receiverCount == 0) {
+                                "Áudio do aparelho detectado. Aguardando receptores entrarem..."
+                            } else {
+                                "Áudio do aparelho detectado. Transmitindo para $receiverCount aparelho(s)."
+                            }
+                        } else {
+                            "Aguardando áudio reproduzido no aparelho anfitrião. Microfone não é usado. Alguns apps bloqueiam captura."
+                        }
+
+                        if (message != lastStatus) {
+                            PartySession.publishHostingStatus(true, message)
+                            lastStatus = message
+                        }
+                        lastStatusAt = now
                     }
+
+                    // Mantém o mesmo fluxo PCM para cada receptor conectado.
+                    val packet = buffer.copyOf(count)
+                    peers.forEach { peer ->
+                        if (!peer.enqueue(packet)) {
+                            Log.w(TAG, "Removendo receptor congestionado: ${peer.id}")
+                            peer.close()
+                        }
+                    }
+                } else if (count < 0 && running.get()) {
+                    val reason = when (count) {
+                        AudioRecord.ERROR_DEAD_OBJECT -> "A sessão de captura foi encerrada pelo Android."
+                        AudioRecord.ERROR_INVALID_OPERATION -> "O Android rejeitou a leitura do áudio reproduzido."
+                        AudioRecord.ERROR_BAD_VALUE -> "O formato de captura não é válido neste aparelho."
+                        else -> "Falha ao ler o áudio reproduzido (código $count)."
+                    }
+                    Log.e(TAG, reason)
+                    close()
+                    PartySession.publishHostingStatus(false, reason)
+                    return
                 }
-            } else if (count < 0 && running.get()) {
+            }
+        } catch (e: Exception) {
+            if (running.get()) {
+                Log.e(TAG, "Erro no loop de captura de playback", e)
+                val message = "A captura do áudio do aparelho falhou: ${e.message ?: "erro desconhecido"}"
                 close()
-                return
+                PartySession.publishHostingStatus(false, message)
             }
         }
+    }
+
+    /**
+     * Calcula RMS de PCM 16-bit little-endian para detectar sinal de playback.
+     * Isso não abre nem consulta o microfone.
+     */
+    private fun calculateRms(data: ByteArray, length: Int): Double {
+        var sumSquares = 0.0
+        var samples = 0
+        var offset = 0
+
+        while (offset + 1 < length) {
+            val raw = (data[offset + 1].toInt() shl 8) or (data[offset].toInt() and 0xFF)
+            val sample = raw.toShort().toInt()
+            val normalized = sample / 32768.0
+            sumSquares += normalized * normalized
+            samples++
+            offset += 2
+        }
+
+        return if (samples == 0) 0.0 else sqrt(sumSquares / samples)
     }
 
     private fun publishPeers() {

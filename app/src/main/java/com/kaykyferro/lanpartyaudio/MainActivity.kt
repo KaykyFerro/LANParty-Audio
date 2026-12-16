@@ -67,7 +67,7 @@ class MainActivity : ComponentActivity() {
         if (granted) {
             launchCaptureConsent()
         } else {
-            status.text = "Permissão de áudio negada. O Android exige essa permissão para capturar reprodução de outros apps."
+            status.text = "Permissão RECORD_AUDIO negada. Ela é exigida pelo Android para captura de reprodução interna; o microfone não é usado."
         }
     }
 
@@ -137,7 +137,7 @@ class MainActivity : ComponentActivity() {
         renderParticipants(emptyList())
 
         root.addView(Button(this).apply {
-            text = "CRIAR PARTY • TRANSMITIR MEU ÁUDIO"
+            text = "CRIAR PARTY • TRANSMITIR ÁUDIO DO APARELHO"
             setOnClickListener { requestLiveCapture() }
         }, matchWrap())
 
@@ -279,7 +279,7 @@ class MainActivity : ComponentActivity() {
             return
         }
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            status.text = "O Android precisa liberar a permissão de áudio para iniciar a captura."
+            status.text = "O Android exige RECORD_AUDIO para autorizar a captura de reprodução. O LanParty não usa o microfone: transmite o áudio interno permitido pelo app que está tocando."
             recordAudioPermission.launch(Manifest.permission.RECORD_AUDIO)
             return
         }
@@ -288,7 +288,7 @@ class MainActivity : ComponentActivity() {
 
     private fun launchCaptureConsent() {
         val manager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-        status.text = "Aguardando autorização do Android para capturar o áudio..."
+        status.text = "Aguardando autorização do Android para capturar o áudio reproduzido no aparelho. Não é gravação do microfone."
         capturePermission.launch(manager.createScreenCaptureIntent())
     }
 

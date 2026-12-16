@@ -93,5 +93,6 @@ O protocolo é sem autenticação e sem criptografia. Qualquer dispositivo capaz
 - Sem comandos remotos de play/pause/seek; o controle implementado agora é o volume individual e a remoção do participante.
 - A fila de cada participante da captura ao vivo é limitada; clientes congestionados são removidos.
 - O caminho de arquivo ainda não normaliza todas as possíveis taxas de amostragem e layouts de canal para o formato PCM declarado.
-- A captura de reprodução depende das permissões do Android e da política do aplicativo emissor.
+- A captura ao vivo usa AudioPlaybackCaptureConfiguration com usages MEDIA, GAME e UNKNOWN. Não seleciona fonte de microfone. O Android exige RECORD_AUDIO como permissão de acesso à API, e o player de origem precisa permitir captura; usos incompatíveis e conteúdo protegido podem resultar em silêncio.
+- O loop de captura calcula RMS do PCM e atualiza o estado da Party para indicar se o sinal de playback interno foi detectado.
 - O controle de volume atua no AudioTrack do receptor, não altera o volume físico do aparelho anfitrião.

@@ -33,10 +33,13 @@ Os testes unitários verificam o cabeçalho, os frames PCM e os frames de contro
 
 ## Captura ao vivo
 
-- [ ] Android 10 ou superior: solicitar RECORD_AUDIO e autorização de MediaProjection.
+- [ ] Android 10 ou superior: solicitar RECORD_AUDIO (permissão exigida para playback capture) e autorização de MediaProjection.
+- [ ] Confirmar na interface que a origem é o áudio reproduzido no aparelho, não microfone.
 - [ ] Cancelar a autorização: Party não inicia.
 - [ ] App de música que permite captura: áudio chega aos receptores.
-- [ ] App que bloqueia captura: ausência de áudio não causa crash.
+- [ ] App que bloqueia captura: o anfitrião mostra que não há sinal de playback capturável, sem recorrer ao microfone.
+- [ ] App de mídia permitido: o anfitrião mostra sinal detectado e os receptores reproduzem o áudio interno.
+- [ ] Confirmar que a captura não recebe som ambiente do microfone.
 - [ ] Encerrar a autorização pelo indicador do Android: serviço e socket são encerrados.
 - [ ] Tela apagada no anfitrião: captura continua enquanto o serviço em primeiro plano estiver ativo.
 

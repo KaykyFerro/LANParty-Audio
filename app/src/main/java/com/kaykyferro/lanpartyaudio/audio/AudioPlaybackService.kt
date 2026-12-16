@@ -32,10 +32,10 @@ class AudioPlaybackService : Service() {
             return START_NOT_STICKY
         }
 
-        PartySession.publishHostingStatus(false, "Preparando a transmissão de áudio...")
+        PartySession.publishHostingStatus(false, "Preparando captura do áudio reproduzido no aparelho. Microfone não é usado.")
         startCaptureForeground()
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-            val message = "Captura ao vivo requer Android 10 ou superior."
+            val message = "Captura de áudio interno requer Android 10 ou superior."
             updateNotification(message)
             PartySession.stopHosting(message)
             stopSelf(startId)
@@ -65,10 +65,10 @@ class AudioPlaybackService : Service() {
             val host = LivePartyHost(this, mediaProjection)
             host.start()
             liveHost = host
-            updateNotification("Transmitindo áudio permitido na LAN • porta 39741")
+            updateNotification("Captura de playback ativa • aguardando áudio interno")
         } catch (e: Exception) {
-            Log.e(TAG, "Falha ao iniciar captura LAN", e)
-            val message = "Falha ao iniciar a Party: ${e.message ?: "erro desconhecido"}"
+            Log.e(TAG, "Falha ao iniciar captura de playback", e)
+            val message = "Falha ao iniciar captura do áudio do aparelho: ${e.message ?: "erro desconhecido"}"
             updateNotification(message)
             stopCapture(statusMessage = message)
         }
@@ -77,7 +77,7 @@ class AudioPlaybackService : Service() {
     }
 
     private fun startCaptureForeground() {
-        val notification = buildNotification("Preparando transmissão de áudio")
+        val notification = buildNotification("Preparando captura de áudio interno")
         if (Build.VERSION.SDK_INT >= 29) {
             startForeground(
                 NOTIFICATION_ID,
@@ -106,7 +106,7 @@ class AudioPlaybackService : Service() {
             Notification.Builder(this)
         }
         return builder
-            .setContentTitle("LanParty")
+            .setContentTitle("LanParty • áudio interno")
             .setContentText(message)
             .setSmallIcon(android.R.drawable.ic_media_play)
             .setOngoing(true)
