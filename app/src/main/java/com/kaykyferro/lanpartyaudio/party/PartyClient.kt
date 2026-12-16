@@ -1,6 +1,5 @@
 package com.kaykyferro.lanpartyaudio.party
 
-import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
@@ -11,7 +10,6 @@ import java.net.Socket
 import java.util.concurrent.atomic.AtomicBoolean
 
 class PartyClient(
-    private val context: Context,
     private val host: String,
     private val port: Int
 ) : AutoCloseable {
@@ -20,55 +18,65 @@ class PartyClient(
     private var track: AudioTrack? = null
 
     fun connectAndPlay() {
-        check(running.compareAndSet(false, true)) { "Já conectado" }
-        val s = Socket()
-        socket = s
-        s.tcpNoDelay = true
-        s.keepAlive = true
-        s.connect(InetSocketAddress(host, port), 8_000)
+        check(running.compareAndSet(false, true)) { "Cliente já está ativo" }
+        try {
+            val connection = Socket()
+            socket = connection
+            connection.tcpNoDelay = true
+            connection.keepAlive = true
+            connection.connect(InetSocketAddress(host, port), 8_000)
 
-        val input = DataInputStream(BufferedInputStream(s.getInputStream(), 64 * 1024))
-        PartyProtocol.readHeader(input)
+            val input = DataInputStream(BufferedInputStream(connection.getInputStream(), 64 * 1024))
+            PartyProtocol.readHeader(input)
 
-        val minBuffer = AudioTrack.getMinBufferSize(
-            PartyProtocol.SAMPLE_RATE,
-            AudioFormat.CHANNEL_OUT_STEREO,
-            AudioFormat.ENCODING_PCM_16BIT
-        )
-        require(minBuffer > 0) { "Formato de áudio não suportado" }
-        val audioTrack = AudioTrack.Builder()
-            .setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                    .build()
+            val minimum = AudioTrack.getMinBufferSize(
+                PartyProtocol.SAMPLE_RATE,
+                AudioFormat.CHANNEL_OUT_STEREO,
+                AudioFormat.ENCODING_PCM_16BIT
             )
-            .setAudioFormat(
-                AudioFormat.Builder()
-                    .setSampleRate(PartyProtocol.SAMPLE_RATE)
-                    .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
-                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                    .build()
-            )
-            .setBufferSizeInBytes(minBuffer * 4)
-            .setTransferMode(AudioTrack.MODE_STREAM)
-            .build()
-        track = audioTrack
-        audioTrack.play()
+            require(minimum > 0) { "Formato PCM não suportado pelo aparelho" }
+            val player = AudioTrack.Builder()
+                .setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                        .build()
+                )
+                .setAudioFormat(
+                    AudioFormat.Builder()
+                        .setSampleRate(PartyProtocol.SAMPLE_RATE)
+                        .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
+                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                        .build()
+                )
+                .setBufferSizeInBytes(minimum * 4)
+                .setTransferMode(AudioTrack.MODE_STREAM)
+                .build()
+            track = player
+            player.play()
 
-        while (running.get()) {
-            val count = try { input.readInt() } catch (_: Exception) { break }
-            if (count !in 1..PartyProtocol.MAX_CHUNK) error("Pacote de áudio inválido")
-            val bytes = ByteArray(count)
-            input.readFully(bytes)
-            audioTrack.write(bytes, 0, bytes.size, AudioTrack.WRITE_BLOCKING)
+            while (running.get()) {
+                val length = input.readInt()
+                require(length in 1..PartyProtocol.MAX_CHUNK) { "Pacote PCM inválido" }
+                val bytes = ByteArray(length)
+                input.readFully(bytes)
+                var offset = 0
+                while (offset < bytes.size && running.get()) {
+                    val written = player.write(bytes, offset, bytes.size - offset, AudioTrack.WRITE_BLOCKING)
+                    if (written < 0) error("Falha de áudio: $written")
+                    offset += written
+                }
+            }
+        } finally {
+            close()
         }
-        close()
     }
 
     override fun close() {
         if (!running.getAndSet(false)) return
         try { socket?.close() } catch (_: Exception) {}
         try { track?.pause(); track?.flush(); track?.release() } catch (_: Exception) {}
+        track = null
+        socket = null
     }
 }
