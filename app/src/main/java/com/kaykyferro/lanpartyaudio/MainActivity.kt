@@ -187,15 +187,24 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun joinParty() {
-        val address = addressInput.text.toString().trim()
-        if (address.isBlank()) {
+        val enteredAddress = addressInput.text.toString().trim()
+        if (enteredAddress.isBlank()) {
             status.text = "Informe o IP do anfitrião."
             return
         }
-        status.text = "Conectando a $address..."
+
+        val addressParts = enteredAddress.split(":")
+        val hostAddress = addressParts.first().trim()
+        val port = addressParts.getOrNull(1)?.toIntOrNull() ?: PartyHost.PORT
+        if (hostAddress.isBlank() || port !in 1..65535) {
+            status.text = "Endereço inválido. Use IP ou IP:porta."
+            return
+        }
+
+        status.text = "Conectando a $hostAddress:$port..."
         Thread {
             try {
-                val receiver = PartyClient(address, PartyHost.PORT)
+                val receiver = PartyClient(hostAddress, port)
                 client = receiver
                 receiver.connectAndPlay()
             } catch (e: Exception) {
