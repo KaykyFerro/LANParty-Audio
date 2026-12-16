@@ -1,45 +1,24 @@
-# LANParty Audio
+# LanParty
 
-Aplicativo Android para tocar a mesma fonte de áudio em vários celulares/tablets pela rede local (LAN), sem depender de serviços externos.
+Aplicativo Android para compartilhar áudio entre celulares e tablets na mesma rede local (LAN).
 
-## Estado atual
-Primeira base de desenvolvimento. O modo de arquivos locais será implementado primeiro; a captura de áudio de outros apps depende das restrições da API Android e de cada app de origem.
-
-## Requisitos
-- Android 8.0 (API 26) ou superior.
-- Dispositivos na mesma rede Wi-Fi, com comunicação entre clientes permitida pelo roteador.
-- Android Studio recente e JDK 17.
+## Identidade visual
+- Nome exibido: **LanParty**
+- Logo neon roxa usada na tela principal e como ícone do aplicativo.
+- Arquivo: `app/src/main/res/drawable-nodpi/lanparty_logo.webp`
 
 ## Compilar
-Abra o projeto no Android Studio ou execute:
+Requer Android SDK (API 35), JDK 17 e Gradle 8.9:
 ```bash
-./gradlew assembleDebug
+gradle assembleDebug
 ```
 APK: `app/build/outputs/apk/debug/app-debug.apk`.
 
-O GitHub Actions compila o APK de debug em cada push e publica o arquivo como artefato da execução.
+O GitHub Actions compila o APK de debug em cada push e publica o APK como artefato da execução.
 
-## Uso previsto
-1. O anfitrião escolhe **Criar Party**.
-2. Seleciona um arquivo de áudio.
-3. Os receptores entram informando o endereço IP e a porta exibidos pelo anfitrião.
-4. Somente o anfitrião controla play/pause/stop e a seleção da faixa.
+## Escopo atual
+O protótipo inicial seleciona um arquivo de áudio no anfitrião e abre uma porta TCP para receptores na mesma LAN. Descoberta automática, sincronização precisa, reconexão, controle individual de volume e captura de áudio de outros apps ainda precisam de implementação e testes em aparelhos reais.
 
-## Arquitetura
-- TCP para controle e transporte confiável inicial.
-- Áudio PCM 48 kHz, 16-bit, estéreo no transporte.
-- Buffer no receptor para absorver variações da rede.
-- Serviço em primeiro plano no receptor para tocar com a tela apagada.
-- Descoberta automática UDP e controles finos por dispositivo serão incrementados nas próximas versões.
+A captura de reprodução de outros aplicativos é limitada pelo Android, pela autorização do usuário e pela política de captura de cada app de origem. Conteúdo protegido/DRM não pode ser retransmitido.
 
-## Limitações importantes
-- Não existe garantia de conexão permanente se um aparelho perder Wi-Fi, ficar sem bateria, for encerrado pelo sistema ou se o roteador bloquear comunicação entre clientes. O cliente deve tentar reconectar.
-- A captura de áudio de outros aplicativos exige API compatível, autorização quando aplicável e que o aplicativo de origem permita captura. Apps com DRM ou bloqueio de captura não podem ser retransmitidos.
-- Nesta primeira base, a fonte implementada é arquivo local selecionado pelo anfitrião. A captura de outros apps ainda não está concluída.
-- O volume físico do receptor continua sob controle do usuário e do Android; controle remoto de ganho individual será adicionado depois.
-
-## Privacidade
-Use somente em redes locais confiáveis. Não exponha a porta de transmissão à internet. Transmita apenas áudio que você tenha direito de reproduzir e compartilhar.
-
-## Licença
-A definir.
+Não exponha a porta do app à internet. Use somente conteúdo que você tenha direito de reproduzir e transmitir.
