@@ -163,6 +163,8 @@ Os artefatos ficam disponíveis na página [Actions](https://github.com/KaykyFer
 
 ## Arquitetura do projeto
 
+Detalhes adicionais: [arquitetura técnica](docs/ARQUITETURA.md) e [plano de testes em aparelhos reais](docs/PLANO-DE-TESTES.md).
+
 ```text
 LanParty/
 ├── .github/
